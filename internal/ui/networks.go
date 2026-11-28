@@ -221,6 +221,9 @@ func (m Model) handleNetworkCurationKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			if network.Removable() {
 				m.networkSelected[network.ID] = !m.networkSelected[network.ID]
 				m.networkCursor = clamp(m.networkCursor+1, 0, max(0, len(m.networkItems)-1))
+			} else {
+				m.networkError = ""
+				m.networkResult = network.Name + " can't be selected: it is built in or has containers attached"
 			}
 		}
 	case "d":

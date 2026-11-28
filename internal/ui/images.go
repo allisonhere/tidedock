@@ -379,6 +379,9 @@ func (m Model) handleImageCurationKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			if image.Removable() {
 				m.imageSelected[image.ID.ID] = !m.imageSelected[image.ID.ID]
 				m.imageCursor = clamp(m.imageCursor+1, 0, max(0, len(m.imageItems)-1))
+			} else {
+				m.imageError = ""
+				m.imageResult = image.DisplayName() + " can't be selected: a container uses it"
 			}
 		}
 	case "enter":

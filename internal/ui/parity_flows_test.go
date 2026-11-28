@@ -670,3 +670,31 @@ func TestImageDetailIgnoresStaleReplyAndShowsErrors(t *testing.T) {
 		t.Fatalf("err=%q loading=%v, want the error shown and loading finished", m.imageDetailErr, m.imageDetailLoading)
 	}
 }
+
+func TestSpaceOnAnInUseRowSaysWhyItCannotBeSelected(t *testing.T) {
+	space := tea.KeyMsg{Type: tea.KeySpace}
+
+	n, _ := openCurator(t, func(m Model) (tea.Model, tea.Cmd) { return m.openNetworkCuration() })
+	n.networkItems = []domain.Network{{ID: "b", Name: "bridge"}}
+	n.networkSelected = map[string]bool{}
+	n, _ = feed(t, n, space)
+	if len(n.networkSelected) != 0 || !strings.Contains(n.networkResult, "can't be selected") {
+		t.Fatalf("network: selected=%v result=%q, want nothing selected and an explanation", n.networkSelected, n.networkResult)
+	}
+
+	v, _ := openCurator(t, func(m Model) (tea.Model, tea.Cmd) { return m.openVolumeCuration() })
+	v.volumeItems = []domain.Volume{{Name: "data", InUse: true}}
+	v.volumeSelected = map[string]bool{}
+	v, _ = feed(t, v, space)
+	if len(v.volumeSelected) != 0 || !strings.Contains(v.volumeResult, "data can't be selected") {
+		t.Fatalf("volume: selected=%v result=%q", v.volumeSelected, v.volumeResult)
+	}
+
+	i, _ := openCurator(t, func(m Model) (tea.Model, tea.Cmd) { return m.openImageCuration() })
+	i.imageItems = []domain.Image{{ID: domain.ResourceID{ID: "x"}, RepoTags: []string{"app:1"}, Containers: 1}}
+	i.imageSelected = map[string]bool{}
+	i, _ = feed(t, i, space)
+	if len(i.imageSelected) != 0 || !strings.Contains(i.imageResult, "app:1 can't be selected") {
+		t.Fatalf("image: selected=%v result=%q", i.imageSelected, i.imageResult)
+	}
+}

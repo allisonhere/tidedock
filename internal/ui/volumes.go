@@ -177,6 +177,9 @@ func (m Model) handleVolumeCurationKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			if volume.Removable() {
 				m.volumeSelected[volume.Name] = !m.volumeSelected[volume.Name]
 				m.volumeCursor = clamp(m.volumeCursor+1, 0, max(0, len(m.volumeItems)-1))
+			} else {
+				m.volumeError = ""
+				m.volumeResult = volume.Name + " can't be selected: a container uses it"
 			}
 		}
 	case "d":
