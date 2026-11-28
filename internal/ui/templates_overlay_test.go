@@ -159,3 +159,58 @@ func TestTemplatesCursorMovesAndClamps(t *testing.T) {
 		t.Fatalf("cursor = %d after typing, want 0", m.templateCursor)
 	}
 }
+
+// modalHeight is how many screen lines lie between the picker's title and its
+// hint line in the rendered view; the chrome around them is fixed, so if this
+// changes the whole modal has resized.
+func modalHeight(t *testing.T, m Model) int {
+	t.Helper()
+	title, hint := -1, -1
+	for i, line := range strings.Split(ansi.Strip(m.View()), "\n") {
+		if strings.Contains(line, "whatthedock · templates") {
+			title = i
+		}
+		if strings.Contains(line, "open create form") {
+			hint = i
+		}
+	}
+	if title < 0 || hint < 0 {
+		t.Fatalf("picker title/hint not found (title=%d hint=%d):\n%s", title, hint, ansi.Strip(m.View()))
+	}
+	return hint - title
+}
+
+func TestTemplatesModalKeepsAStaticHeightWhileScrollingAndFiltering(t *testing.T) {
+	for _, size := range [][2]int{{120, 40}, {100, 30}, {80, 24}} {
+		m := templatesModel(t)
+		m.width, m.height = size[0], size[1]
+		m, _ = feed(t, m, keyRunes("t"))
+		want := modalHeight(t, m)
+
+		// Every cursor position, including the ones that scroll the list.
+		for range len(m.templateList) + 2 {
+			m, _ = feed(t, m, tea.KeyMsg{Type: tea.KeyDown})
+			if got := modalHeight(t, m); got != want {
+				t.Fatalf("%dx%d: height %d at cursor %d, want %d", size[0], size[1], got, m.templateCursor, want)
+			}
+		}
+		// Filters that leave many, a few, one, and no templates.
+		for _, query := range []string{"e", "data", "minio", "postgres alpine", "zzzz", ""} {
+			m, _ = feed(t, m, tea.KeyMsg{Type: tea.KeyCtrlU})
+			m = typeInto(t, m, query)
+			if got := modalHeight(t, m); got != want {
+				t.Fatalf("%dx%d: height %d for filter %q, want %d", size[0], size[1], got, query, want)
+			}
+		}
+	}
+}
+
+func TestTemplatesModalHeightIgnoresTheNoteLine(t *testing.T) {
+	m := templatesModel(t)
+	m, _ = feed(t, m, keyRunes("t"))
+	without := modalHeight(t, m)
+	m.templateNote = "1 entry in templates.json skipped (only container templates are supported)"
+	if got := modalHeight(t, m); got != without {
+		t.Fatalf("height %d with a note, %d without; the note line must be reserved either way", got, without)
+	}
+}

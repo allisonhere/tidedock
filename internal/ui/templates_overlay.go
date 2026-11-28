@@ -107,32 +107,45 @@ func (m Model) templatesOverlay(renderer tideui.Renderer) *tideui.Overlay {
 	last := max(0, len(items)-1)
 	cursor := clamp(m.templateCursor, 0, last)
 
-	lines := []string{
-		renderer.Styles.InputFocused.Width(max(20, contentWidth-4)).Render(m.templateFilter),
-		"",
+	// Every region has a fixed height, so the modal never resizes while you
+	// scroll or filter: the detail area is as tall as the tallest template's
+	// (measured over the whole list, not just the filtered one), the list area
+	// is padded to its row count, and the range and note lines are always
+	// reserved even when empty.
+	detailHeight := 0
+	for _, t := range m.templateList {
+		detailHeight = max(detailHeight, len(flattenLines(templateDetailLines(renderer, t, contentWidth))))
 	}
+	listRows := clamp(m.softOverlayBodyBudget()-detailHeight-9, 3, 10)
+
+	var list, detail []string
+	rangeNote := ""
 	if len(items) == 0 {
-		lines = append(lines, "No template matches "+fmt.Sprintf("%q", m.templateFilter)+".")
+		list = append(list, "No template matches "+fmt.Sprintf("%q", m.templateFilter)+".")
 	} else {
-		budget := max(3, min(10, m.softOverlayBodyBudget()-12))
-		start, end := visibleRange(len(items), cursor, budget)
+		start, end := visibleRange(len(items), cursor, listRows)
 		for i := start; i < end; i++ {
-			lines = append(lines, renderer.RenderSoftRow(tideui.SoftRow{
+			list = append(list, renderer.RenderSoftRow(tideui.SoftRow{
 				Text:     items[i].Title,
 				Suffix:   items[i].Category,
 				Selected: i == cursor,
 			}, contentWidth))
 		}
 		if len(items) > end-start {
-			lines = append(lines, renderer.Styles.DetailMeta.Render(fmt.Sprintf("templates %d-%d of %d", start+1, end, len(items))))
+			rangeNote = renderer.Styles.DetailMeta.Render(fmt.Sprintf("templates %d-%d of %d", start+1, end, len(items)))
 		}
-		lines = append(lines, "")
-		lines = append(lines, templateDetailLines(renderer, items[cursor], contentWidth)...)
+		detail = templateDetailLines(renderer, items[cursor], contentWidth)
 	}
+	note := ""
 	if m.templateNote != "" {
-		lines = append(lines, "", ansi.Truncate(m.templateNote, max(1, contentWidth), "…"))
+		note = ansi.Truncate(m.templateNote, max(1, contentWidth), "…")
 	}
-	lines = append(lines, "", renderer.RenderSoftHints(contentWidth,
+
+	lines := []string{renderer.Styles.InputFocused.Width(max(20, contentWidth-4)).Render(m.templateFilter), ""}
+	lines = append(lines, fixedLines(list, listRows)...)
+	lines = append(lines, rangeNote, "")
+	lines = append(lines, fixedLines(detail, detailHeight)...)
+	lines = append(lines, "", note, "", renderer.RenderSoftHints(contentWidth,
 		tideui.SoftHint{Key: "type", Label: "filter"},
 		tideui.SoftHint{Key: "↑/↓", Label: "choose"},
 		tideui.SoftHint{Key: "enter", Label: "open create form"},
@@ -141,6 +154,28 @@ func (m Model) templatesOverlay(renderer tideui.Renderer) *tideui.Overlay {
 	content := renderer.RenderSoftBody(width, strings.Join(lines, "\n"))
 	overlay := renderer.SoftPanelOverlay(tideui.SoftPanel{Prefix: "whatthedock", Title: "templates", Content: content, Width: width})
 	return &overlay
+}
+
+// flattenLines splits any multi-line (wrapped) entries into single screen lines.
+func flattenLines(lines []string) []string {
+	var out []string
+	for _, line := range lines {
+		out = append(out, strings.Split(line, "\n")...)
+	}
+	return out
+}
+
+// fixedLines returns exactly n screen lines: lines flattened, then cut or
+// padded with blanks.
+func fixedLines(lines []string, n int) []string {
+	out := flattenLines(lines)
+	if len(out) > n {
+		return out[:n]
+	}
+	for len(out) < n {
+		out = append(out, "")
+	}
+	return out
 }
 
 func templateDetailLines(renderer tideui.Renderer, t templates.Template, width int) []string {
