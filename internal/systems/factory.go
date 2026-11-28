@@ -46,9 +46,9 @@ func (f Factory) Provider(ctx context.Context, system config.System) (app.Provid
 		} else if err := f.ensureSSHTunnel(ctx, system); err != nil {
 			return nil, err
 		}
-		return dockerprovider.NewProvider(system.ID, system.Name, "unix://"+system.LocalSocket)
+		return withRegistryLogins(dockerprovider.NewProvider(system.ID, system.Name, "unix://"+system.LocalSocket))
 	case "local", "":
-		return dockerprovider.NewProvider(system.ID, system.Name, system.DockerHost)
+		return withRegistryLogins(dockerprovider.NewProvider(system.ID, system.Name, system.DockerHost))
 	default:
 		return nil, fmt.Errorf("unknown system kind %q", system.Kind)
 	}
@@ -365,4 +365,14 @@ func DockerHostLabel(system config.System) string {
 		}
 		return system.Kind
 	}
+}
+
+// withRegistryLogins lets every pull this provider makes authenticate with the
+// registry logins saved in the OS keychain.
+func withRegistryLogins(p *dockerprovider.LocalProvider, err error) (app.Provider, error) {
+	if err != nil {
+		return nil, err
+	}
+	p.RegistryLogin = RegistryLoginFor
+	return p, nil
 }

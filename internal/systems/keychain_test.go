@@ -123,3 +123,39 @@ func TestFactoryProviderKeychainModeErrorsClearlyWithNoStoredPassword(t *testing
 		t.Fatalf("Provider() err = %q, want %q", err.Error(), want)
 	}
 }
+
+func TestRegistryLoginRoundTripAndForget(t *testing.T) {
+	stubSecrets(t)
+	if _, _, ok := RegistryLoginFor("ghcr.io"); ok {
+		t.Fatal("login reported before anything was saved")
+	}
+	if err := StoreRegistryLogin("GHCR.io", "me", "p:ss,word"); err != nil {
+		t.Fatal(err)
+	}
+	user, password, ok := RegistryLoginFor("ghcr.io")
+	if !ok || user != "me" || password != "p:ss,word" {
+		t.Fatalf("login = %q/%q ok=%v, want me/p:ss,word (host match is case-insensitive)", user, password, ok)
+	}
+	if _, _, ok := RegistryLoginFor("quay.io"); ok {
+		t.Fatal("a login for ghcr.io was returned for quay.io")
+	}
+	if err := ForgetRegistryLogin("ghcr.io"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := RegistryLoginFor("ghcr.io"); ok {
+		t.Fatal("login still present after forget")
+	}
+	if err := ForgetRegistryLogin("ghcr.io"); err != nil {
+		t.Fatalf("forgetting a missing login errored: %v", err)
+	}
+}
+
+func TestRegistryLoginDoesNotCollideWithSystemPassword(t *testing.T) {
+	stubSecrets(t)
+	if err := StorePassword("ghcr.io", "ssh-secret"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := RegistryLoginFor("ghcr.io"); ok {
+		t.Fatal("a system password was read back as a registry login")
+	}
+}

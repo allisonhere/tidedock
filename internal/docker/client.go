@@ -2,6 +2,7 @@ package docker
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -17,6 +18,7 @@ import (
 	imagetypes "github.com/docker/docker/api/types/image"
 	"github.com/docker/docker/api/types/mount"
 	networktypes "github.com/docker/docker/api/types/network"
+	registrytypes "github.com/docker/docker/api/types/registry"
 	volumetypes "github.com/docker/docker/api/types/volume"
 	"github.com/docker/docker/client"
 	"github.com/docker/docker/pkg/jsonmessage"
@@ -25,11 +27,17 @@ import (
 
 	"github.com/allisonhere/whatthedock/internal/app"
 	"github.com/allisonhere/whatthedock/internal/domain"
+	"github.com/allisonhere/whatthedock/internal/registry"
 )
 
 type LocalProvider struct {
 	host domain.Host
 	cli  *client.Client
+
+	// RegistryLogin, when set, supplies saved credentials for a registry host
+	// (registry.LoginHost form); PullImage sends them to the daemon so private
+	// images pull. Nil means anonymous pulls only.
+	RegistryLogin func(host string) (user, password string, ok bool)
 
 	cpuMu   sync.Mutex
 	cpuPrev map[string]cpuSample
@@ -569,8 +577,31 @@ func (p *LocalProvider) UpdateContainerResources(ctx context.Context, id domain.
 // vendored source): a message's Error field fails the pull; nothing else
 // does — in particular the deprecated ErrorMessage string field is never
 // checked, matching today's behavior.
+// pullOptions attaches the saved login for the image's registry, if any, as
+// the daemon's X-Registry-Auth value (base64url JSON of an AuthConfig).
+func (p *LocalProvider) pullOptions(image string) imagetypes.PullOptions {
+	if p.RegistryLogin == nil {
+		return imagetypes.PullOptions{}
+	}
+	host, _ := registry.SplitRef(image)
+	key := registry.LoginHost(host)
+	user, password, ok := p.RegistryLogin(key)
+	if !ok {
+		return imagetypes.PullOptions{}
+	}
+	server := key
+	if key == "docker.io" {
+		server = "https://index.docker.io/v1/"
+	}
+	data, err := json.Marshal(registrytypes.AuthConfig{Username: user, Password: password, ServerAddress: server})
+	if err != nil {
+		return imagetypes.PullOptions{}
+	}
+	return imagetypes.PullOptions{RegistryAuth: base64.URLEncoding.EncodeToString(data)}
+}
+
 func (p *LocalProvider) PullImage(ctx context.Context, image string, onProgress func(app.PullProgress)) error {
-	rc, err := p.cli.ImagePull(ctx, image, imagetypes.PullOptions{})
+	rc, err := p.cli.ImagePull(ctx, image, p.pullOptions(image))
 	if err != nil {
 		return err
 	}
@@ -626,6 +657,24 @@ func (p *LocalProvider) RemoveImage(ctx context.Context, ref string) error {
 	return err
 }
 
+// ImageHistory lists an image's layers (docker history), newest first.
+func (p *LocalProvider) ImageHistory(ctx context.Context, ref string) ([]domain.ImageLayer, error) {
+	items, err := p.cli.ImageHistory(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	layers := make([]domain.ImageLayer, 0, len(items))
+	for _, item := range items {
+		layers = append(layers, domain.ImageLayer{
+			ID:        item.ID,
+			CreatedBy: item.CreatedBy,
+			Created:   time.Unix(item.Created, 0),
+			Size:      item.Size,
+		})
+	}
+	return layers, nil
+}
+
 // Networks inspects each listed network before deriving attachment counts.
 // The Docker client currently aliases network.Summary to network.Inspect,
 // but its own docs allow list responses to diverge from full inspect data;
@@ -662,11 +711,19 @@ func (p *LocalProvider) RemoveNetwork(ctx context.Context, id string) error {
 	return p.cli.NetworkRemove(ctx, id)
 }
 
-// CreateNetwork creates a plain user-defined bridge network by name — the
-// same shape `docker network create <name>` produces. Used by Paste when a
-// yanked container's network doesn't already exist on the destination host.
-func (p *LocalProvider) CreateNetwork(ctx context.Context, name string) error {
-	_, err := p.cli.NetworkCreate(ctx, name, networktypes.CreateOptions{})
+// CreateNetwork creates a user-defined bridge network — the same shape
+// `docker network create <name> [--subnet S --gateway G]` produces. Paste uses
+// it name-only when a yanked container's network doesn't exist on the
+// destination host.
+func (p *LocalProvider) CreateNetwork(ctx context.Context, spec app.NetworkSpec) error {
+	options := networktypes.CreateOptions{}
+	if spec.Subnet != "" {
+		options.IPAM = &networktypes.IPAM{
+			Driver: "default",
+			Config: []networktypes.IPAMConfig{{Subnet: spec.Subnet, Gateway: spec.Gateway}},
+		}
+	}
+	_, err := p.cli.NetworkCreate(ctx, spec.Name, options)
 	return err
 }
 

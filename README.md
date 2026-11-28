@@ -274,19 +274,31 @@ plain Docker container, prefilled with that image and a name suggested from it
 tag can't be run this way. The curator's other keys (`Space`, `d`) only select
 and delete, so `Esc` closes it without changing anything.
 
-`p` pulls an image. Type a bare repository (`nginx`, `linuxserver/radarr`) to
-list its tags from the registry and pick one, or `repo:tag` to pull directly.
-Tag listing works for Docker Hub and registries that allow anonymous access.
+`p` pulls an image, with live per-layer progress. Type a bare repository
+(`nginx`, `linuxserver/radarr`) to list its tags from the registry and pick one,
+or `repo:tag` to pull directly. Registries using the standard v2 token (Bearer)
+or Basic authentication are supported. For a private image press `Ctrl+L` at the prompt
+to save a username and password for that registry in your OS keychain; it is used
+for tag listing and for every later pull from that registry. Leave both fields
+empty to remove a saved login.
 
-In **Curate Docker networks** and **Curate Docker volumes**, `N` creates one by
-name (default bridge network / local-driver volume).
+`i` shows the highlighted image's size, creation time, and layer history (the
+Dockerfile step behind each layer). `a` selects every unused item, so `a` then
+`d` prunes after the usual confirmation.
+
+In **Curate Docker networks** and **Curate Docker volumes**, `N` creates one. A
+network can optionally take a subnet (CIDR) and a gateway inside it; the default
+is Docker's bridge driver. Volumes use the local driver.
 
 ## Limits And Restart Policy
 
 In the Inspector, `Enter` on **Restart** opens a picker for the restart policy
 (`no`, `always`, `unless-stopped`, `on-failure`). `Enter` on **CPU** or **Memory**
 under Limits edits the limit of a running container in place: cores for CPU
-(`0.5`, `2`), `512m`/`1g`/bytes for memory, `0` for no limit. No recreate needed.
+(`0.5`, `2`), `512m`/`1g`/bytes for memory. No recreate needed. `0` asks Docker to
+remove the limit, but Docker can ignore that for a running container; WhatTheDock
+checks the container afterwards and tells you if the old value is still in place
+(use Edit, `m`, to recreate it without a limit).
 
 ## Shut Down / Reboot Host
 

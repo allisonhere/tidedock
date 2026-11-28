@@ -71,8 +71,11 @@ func (noopTargetProvider) Images(context.Context) ([]domain.Image, error) { retu
 func (noopTargetProvider) RemoveImage(context.Context, string) error {
 	panic("not implemented")
 }
+func (noopTargetProvider) ImageHistory(context.Context, string) ([]domain.ImageLayer, error) {
+	panic("not implemented")
+}
 func (noopTargetProvider) Networks(context.Context) ([]domain.Network, error) { return nil, nil }
-func (noopTargetProvider) CreateNetwork(context.Context, string) error {
+func (noopTargetProvider) CreateNetwork(context.Context, app.NetworkSpec) error {
 	panic("not implemented")
 }
 func (noopTargetProvider) RemoveNetwork(context.Context, string) error {

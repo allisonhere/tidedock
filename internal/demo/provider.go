@@ -424,6 +424,16 @@ func (p *Provider) RemoveImage(_ context.Context, ref string) error {
 	return fmt.Errorf("demo image %s is in use", ref)
 }
 
+func (p *Provider) ImageHistory(_ context.Context, ref string) ([]domain.ImageLayer, error) {
+	now := time.Now()
+	return []domain.ImageLayer{
+		{ID: "sha256:demo3", CreatedBy: `CMD ["/start.sh"]`, Created: now.Add(-48 * time.Hour)},
+		{ID: "sha256:demo2", CreatedBy: "COPY app /usr/local/bin/app", Created: now.Add(-48 * time.Hour), Size: 38 << 20},
+		{ID: "sha256:demo1", CreatedBy: "RUN apk add --no-cache ca-certificates", Created: now.Add(-72 * time.Hour), Size: 6 << 20},
+		{ID: "<missing>", CreatedBy: "ADD rootfs.tar.gz /", Created: now.Add(-96 * time.Hour), Size: 8 << 20},
+	}, nil
+}
+
 func (p *Provider) Networks(_ context.Context) ([]domain.Network, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -444,9 +454,10 @@ func (p *Provider) RemoveNetwork(_ context.Context, id string) error {
 	return fmt.Errorf("demo network %s not found", id)
 }
 
-func (p *Provider) CreateNetwork(_ context.Context, name string) error {
+func (p *Provider) CreateNetwork(_ context.Context, spec app.NetworkSpec) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	name := spec.Name
 	for _, net := range p.networks {
 		if net.Name == name {
 			return fmt.Errorf("network with name %s already exists", name)
@@ -457,6 +468,7 @@ func (p *Provider) CreateNetwork(_ context.Context, name string) error {
 		Name:   name,
 		Driver: "bridge",
 		Scope:  "local",
+		Subnet: spec.Subnet,
 	})
 	return nil
 }

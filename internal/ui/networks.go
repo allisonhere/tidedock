@@ -2,7 +2,9 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net"
 	"sort"
 	"strings"
 	"time"
@@ -12,6 +14,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/allisonhere/whatthedock/internal/app"
 	"github.com/allisonhere/whatthedock/internal/domain"
 )
 
@@ -84,12 +87,38 @@ func (m Model) removeNetworksCmd(refs []string) tea.Cmd {
 	}
 }
 
-func (m Model) createNetworkCmd(name string) tea.Cmd {
+// buildNetworkSpec validates the create form: a name is required; a subnet
+// must be CIDR; a gateway needs a subnet and must be an address inside it.
+func buildNetworkSpec(name, subnet, gateway string) (app.NetworkSpec, error) {
+	spec := app.NetworkSpec{Name: strings.TrimSpace(name), Subnet: strings.TrimSpace(subnet), Gateway: strings.TrimSpace(gateway)}
+	if spec.Name == "" {
+		return spec, errors.New("network name is required")
+	}
+	var ipnet *net.IPNet
+	if spec.Subnet != "" {
+		var err error
+		if _, ipnet, err = net.ParseCIDR(spec.Subnet); err != nil {
+			return spec, errors.New("subnet must be CIDR, like 172.30.0.0/24")
+		}
+	}
+	if spec.Gateway != "" {
+		if ipnet == nil {
+			return spec, errors.New("a gateway needs a subnet")
+		}
+		ip := net.ParseIP(spec.Gateway)
+		if ip == nil || !ipnet.Contains(ip) {
+			return spec, errors.New("gateway must be an address inside the subnet")
+		}
+	}
+	return spec, nil
+}
+
+func (m Model) createNetworkCmd(spec app.NetworkSpec) tea.Cmd {
 	provider := m.provider
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		return networkCreateDoneMsg{name: name, err: provider.CreateNetwork(ctx, name)}
+		return networkCreateDoneMsg{name: spec.Name, err: provider.CreateNetwork(ctx, spec)}
 	}
 }
 
@@ -104,24 +133,38 @@ func (m Model) handleNetworkCurationKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	if m.networkCreating {
+		// Three text fields (name, subnet, gateway); tab/arrows move between
+		// them and enter always submits, so a name-only network is one enter.
+		field := &m.networkNameDraft
+		switch m.networkCreateField {
+		case 1:
+			field = &m.networkSubnetDraft
+		case 2:
+			field = &m.networkGatewayDraft
+		}
 		switch msg.String() {
 		case "esc":
 			m.networkCreating = false
-			m.networkNameDraft = ""
+			m.networkNameDraft, m.networkSubnetDraft, m.networkGatewayDraft = "", "", ""
+		case "tab", "down":
+			m.networkCreateField = (m.networkCreateField + 1) % 3
+		case "shift+tab", "up":
+			m.networkCreateField = (m.networkCreateField + 2) % 3
 		case "enter":
-			name := strings.TrimSpace(m.networkNameDraft)
-			if name == "" {
-				m.networkError = "network name is required"
+			spec, err := buildNetworkSpec(m.networkNameDraft, m.networkSubnetDraft, m.networkGatewayDraft)
+			if err != nil {
+				m.networkError = err.Error()
 				return m, nil
 			}
-			return m, m.createNetworkCmd(name)
+			m.networkError = ""
+			return m, m.createNetworkCmd(spec)
 		case "backspace":
-			m.networkNameDraft = dropLastRune(m.networkNameDraft)
+			*field = dropLastRune(*field)
 		case "ctrl+u":
-			m.networkNameDraft = ""
+			*field = ""
 		default:
 			if len(msg.Runes) > 0 {
-				m.networkNameDraft += string(msg.Runes)
+				*field += string(msg.Runes)
 			}
 		}
 		return m, nil
@@ -154,9 +197,24 @@ func (m Model) handleNetworkCurationKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, m.loadNetworksCmd()
 	case "N":
 		m.networkCreating = true
-		m.networkNameDraft = ""
+		m.networkNameDraft, m.networkSubnetDraft, m.networkGatewayDraft = "", "", ""
+		m.networkCreateField = 0
 		m.networkError = ""
 		m.networkResult = ""
+	case "a":
+		// Select (or, when everything unused is already selected, clear) every
+		// removable network — with d, this is prune.
+		all := true
+		for _, network := range m.networkItems {
+			if network.Removable() && !m.networkSelected[network.ID] {
+				all = false
+			}
+		}
+		for _, network := range m.networkItems {
+			if network.Removable() {
+				m.networkSelected[network.ID] = !all
+			}
+		}
 	case " ", "space":
 		if len(m.networkItems) > 0 {
 			network := m.networkItems[m.networkCursor]
@@ -182,8 +240,20 @@ func (m Model) networkCurationOverlay(renderer tideui.Renderer) *tideui.Overlay 
 		return &overlay
 	}
 	if m.networkCreating {
-		lines := []string{renderer.Styles.DetailMeta.Width(contentWidth).Render("Name for the new network (Docker's default bridge driver):")}
-		lines = append(lines, "", renderer.Styles.InputFocused.Width(max(20, contentWidth-4)).Render(m.networkNameDraft))
+		inputWidth := max(20, contentWidth-4)
+		draws := []struct{ label, value string }{
+			{"Name", m.networkNameDraft},
+			{"Subnet (optional, e.g. 172.30.0.0/24)", m.networkSubnetDraft},
+			{"Gateway (optional, inside the subnet)", m.networkGatewayDraft},
+		}
+		lines := []string{renderer.Styles.DetailMeta.Width(contentWidth).Render("New bridge network (Docker's default driver):")}
+		for i, d := range draws {
+			style := renderer.Styles.DetailMeta
+			if i == m.networkCreateField {
+				style = renderer.Styles.InputFocused
+			}
+			lines = append(lines, "", d.label, style.Width(inputWidth).Render(d.value))
+		}
 		feedback := ""
 		if m.networkError != "" {
 			feedback = "error: " + m.networkError
@@ -191,6 +261,7 @@ func (m Model) networkCurationOverlay(renderer tideui.Renderer) *tideui.Overlay 
 		lines = append(lines, "", ansi.Truncate(feedback, max(1, contentWidth), "…"), "",
 			renderer.RenderSoftHints(contentWidth,
 				tideui.SoftHint{Key: "enter", Label: "create"},
+				tideui.SoftHint{Key: "tab", Label: "next field"},
 				tideui.SoftHint{Key: "esc", Label: "cancel"},
 			))
 		content := renderer.RenderSoftBody(width, strings.Join(lines, "\n"))
@@ -233,7 +304,7 @@ func (m Model) networkCurationOverlay(renderer tideui.Renderer) *tideui.Overlay 
 }
 
 func (m Model) networkCommandStrip(renderer tideui.Renderer, width int) string {
-	text := "space select   N new   d delete   r refresh   esc close"
+	text := "space select   a all unused   N new   d delete   r refresh   esc close"
 	fg := renderer.Styles.Theme.Fg
 	bg := renderer.Styles.Theme.StatusBar
 	bold := false

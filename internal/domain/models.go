@@ -180,6 +180,16 @@ func (i Image) DisplayName() string {
 
 func (i Image) Removable() bool { return i.Containers == 0 }
 
+// ImageLayer is one entry of an image's build history, newest first as Docker
+// reports it. CreatedBy is the Dockerfile instruction (or builder note) that
+// produced the layer; Size is 0 for metadata-only steps.
+type ImageLayer struct {
+	ID        string
+	CreatedBy string
+	Created   time.Time
+	Size      int64
+}
+
 // Network describes one Docker network on a host.
 type Network struct {
 	ID         string

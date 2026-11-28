@@ -37,13 +37,15 @@ type Provider interface {
 	PullImage(ctx context.Context, image string, onProgress func(PullProgress)) error
 	Images(context.Context) ([]domain.Image, error)
 	RemoveImage(context.Context, string) error
+	// ImageHistory returns an image's layer history, newest first.
+	ImageHistory(ctx context.Context, ref string) ([]domain.ImageLayer, error)
 	Networks(context.Context) ([]domain.Network, error)
-	// CreateNetwork creates a user-defined bridge network by name — used by
-	// Paste (internal/clipboard) when a yanked container's network doesn't
-	// already exist on the destination host. Never needed for any of
-	// whatthedock's three built-in networks (bridge/host/none), which
-	// always exist.
-	CreateNetwork(ctx context.Context, name string) error
+	// CreateNetwork creates a user-defined bridge network. Paste
+	// (internal/clipboard) uses it with just a name when a yanked container's
+	// network doesn't exist on the destination host; the network curator also
+	// sets a subnet and gateway. Never needed for the three built-in networks
+	// (bridge/host/none), which always exist.
+	CreateNetwork(ctx context.Context, spec NetworkSpec) error
 	RemoveNetwork(context.Context, string) error
 	Volumes(context.Context) ([]domain.Volume, error)
 	// CreateVolume creates a named volume with Docker's default local
@@ -51,6 +53,14 @@ type Provider interface {
 	CreateVolume(ctx context.Context, name string) error
 	RemoveVolume(context.Context, string) error
 	Close() error
+}
+
+// NetworkSpec describes a network to create. Subnet (CIDR) and Gateway are
+// optional; a Gateway needs a Subnet. Empty means Docker picks.
+type NetworkSpec struct {
+	Name    string
+	Subnet  string
+	Gateway string
 }
 
 type LogOptions struct {

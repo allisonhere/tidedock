@@ -1,8 +1,10 @@
 package systems
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/zalando/go-keyring"
 )
@@ -95,4 +97,52 @@ func PasswordFor(systemID string) (string, error) {
 		return "", fmt.Errorf("read password from keychain: %w", err)
 	}
 	return password, nil
+}
+
+// registryLoginKey is the keychain "user" a registry login is stored under.
+// The "registry:" prefix keeps it from ever colliding with a system ID.
+func registryLoginKey(host string) string {
+	return "registry:" + strings.ToLower(strings.TrimSpace(host))
+}
+
+type registryLogin struct {
+	User     string `json:"u"`
+	Password string `json:"p"`
+}
+
+// StoreRegistryLogin saves a username and password for a registry host (the
+// key registry.LoginHost produces) in the OS keychain.
+func StoreRegistryLogin(host, user, password string) error {
+	data, err := json.Marshal(registryLogin{User: user, Password: password})
+	if err != nil {
+		return err
+	}
+	if err := secrets.Set(keychainService, registryLoginKey(host), string(data)); err != nil {
+		return fmt.Errorf("store registry login in keychain: %w", err)
+	}
+	return nil
+}
+
+// ForgetRegistryLogin removes a saved registry login; a missing one is not an
+// error.
+func ForgetRegistryLogin(host string) error {
+	if err := secrets.Delete(keychainService, registryLoginKey(host)); err != nil && !errors.Is(err, errSecretNotFound) {
+		return fmt.Errorf("remove registry login from keychain: %w", err)
+	}
+	return nil
+}
+
+// RegistryLoginFor returns the saved login for host. ok is false when none is
+// saved or the keychain cannot be read, so an unreachable keychain degrades to
+// anonymous access instead of failing every pull.
+func RegistryLoginFor(host string) (user, password string, ok bool) {
+	raw, err := secrets.Get(keychainService, registryLoginKey(host))
+	if err != nil {
+		return "", "", false
+	}
+	var login registryLogin
+	if json.Unmarshal([]byte(raw), &login) != nil || login.User == "" {
+		return "", "", false
+	}
+	return login.User, login.Password, true
 }

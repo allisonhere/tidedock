@@ -40,12 +40,21 @@ only re-cut a build are folded into the nearest entry.
 - Inspector: `Enter` on **Restart** opens a picker (`no`, `always`,
   `unless-stopped`, `on-failure`) that changes the container's restart policy in
   place. `Enter` on the new **Limits** rows (CPU, Memory) edits the limit in place
-  (`0.5`/`2` cores; `512m`/`1g`/bytes; `0` removes the limit).
-- Curate Docker networks and volumes: `N` creates one by name.
-- Curate Docker images: `p` pulls an image. A bare repository (`nginx`,
-  `linuxserver/radarr`) lists its tags from the registry (Docker Hub, or any
-  registry that allows anonymous tag listing) so you can pick one; `repo:tag`
-  pulls directly. Registries that need a login are not supported yet.
+  (`0.5`/`2` cores; `512m`/`1g`/bytes). `0` asks Docker to remove a limit; Docker
+  can ignore that on an in-place update, so the app re-inspects the container
+  and reports it if the old value is still there.
+- Curate Docker networks and volumes: `N` creates one. A network can also take a
+  subnet and gateway (checked before anything is sent).
+- Curate Docker networks, volumes and images: `a` selects every unused item (and
+  clears them again), so `a` then `d` prunes after the usual confirmation.
+- Curate Docker images: `i` shows an image's size, creation time and layer
+  history (the Dockerfile step behind each layer).
+- Curate Docker images: `p` pulls an image, showing per-layer progress. A bare
+  repository (`nginx`, `linuxserver/radarr`) lists its tags from the registry so
+  you can pick one; `repo:tag` pulls directly. Registries using the standard v2
+  token (Bearer) or Basic authentication are supported. `Ctrl+L` at the prompt saves a registry
+  login in the OS keychain; it is used for tag listing and for every later pull
+  from that registry (including Replicate and create), so private images work.
 - Compose catalog: `G` clones a Git repository (shallow), lists its Compose
   files, and adds the one you pick as a draft. Needs `git` on the machine running
   WhatTheDock.

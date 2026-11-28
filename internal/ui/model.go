@@ -31,6 +31,7 @@ import (
 	"github.com/allisonhere/whatthedock/internal/clipboard"
 	"github.com/allisonhere/whatthedock/internal/config"
 	"github.com/allisonhere/whatthedock/internal/domain"
+	"github.com/allisonhere/whatthedock/internal/registry"
 	"github.com/allisonhere/whatthedock/internal/systems"
 	"github.com/allisonhere/whatthedock/internal/update"
 )
@@ -568,6 +569,11 @@ type Model struct {
 	storePassword  func(systemID, password string) error
 	forgetPassword func(systemID string) error
 	passwordFor    func(systemID string) (string, error)
+	// registryLogin/storeRegistryLogin/forgetRegistryLogin are the same kind of
+	// swappable keychain seam for saved container-registry logins.
+	registryLogin       registry.Login
+	storeRegistryLogin  func(host, user, password string) error
+	forgetRegistryLogin func(host string) error
 
 	copyCursor int
 	openCursor int
@@ -702,17 +708,36 @@ type Model struct {
 	imagePullTags   []string
 	imagePullCursor int
 	imagePullErr    string
+	imagePullNote   string // one-line confirmation shown on the pull prompt
+	// Registry login sub-stage (imagePullLogin): host the login is saved for,
+	// the two inputs, and which one has focus (0 username, 1 password).
+	imagePullLoginHost  string
+	imagePullLoginUser  string
+	imagePullLoginPass  string
+	imagePullLoginField int
 
-	networkItems      []domain.Network
-	networkCursor     int
-	networkSelected   map[string]bool
-	networkLoading    bool
-	networkConfirming bool
-	networkRemoving   bool
-	networkCreating   bool
-	networkNameDraft  string
-	networkError      string
-	networkResult     string
+	// Image detail (build history) view — see imageDetailOverlay.
+	imageDetailOpen    bool
+	imageDetailLoading bool
+	imageDetailRef     string // image ID the history was requested for
+	imageDetailImage   domain.Image
+	imageDetailLayers  []domain.ImageLayer
+	imageDetailScroll  int
+	imageDetailErr     string
+
+	networkItems        []domain.Network
+	networkCursor       int
+	networkSelected     map[string]bool
+	networkLoading      bool
+	networkConfirming   bool
+	networkRemoving     bool
+	networkCreating     bool
+	networkNameDraft    string
+	networkSubnetDraft  string
+	networkGatewayDraft string
+	networkCreateField  int
+	networkError        string
+	networkResult       string
 
 	volumeItems      []domain.Volume
 	volumeCursor     int
@@ -1131,6 +1156,12 @@ type imagePullDoneMsg struct {
 	err error
 }
 
+type imageHistoryMsg struct {
+	ref    string
+	layers []domain.ImageLayer
+	err    error
+}
+
 func NewModel(provider app.Provider) Model {
 	return NewModelWithSettings(provider, config.Settings{}, "")
 }
@@ -1183,6 +1214,9 @@ func NewModelWithProviderFactory(provider app.Provider, persisted config.Setting
 		storePassword:        systems.StorePassword,
 		forgetPassword:       systems.ForgetPassword,
 		passwordFor:          systems.PasswordFor,
+		registryLogin:        systems.RegistryLoginFor,
+		storeRegistryLogin:   systems.StoreRegistryLogin,
+		forgetRegistryLogin:  systems.ForgetRegistryLogin,
 		clipboard:            clipboard.NewDeploymentClipboard(),
 	}
 	if host := provider.Host(); host.ID != "demo" {
@@ -1889,10 +1923,28 @@ func (m Model) updateStep(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.imagePullTags = msg.tags
 		m.imagePullCursor = clamp(m.imagePullCursor, 0, max(0, len(m.imagePullTags)-1))
 		return m, nil
+	case imageHistoryMsg:
+		if !m.imageDetailOpen || m.imageDetailRef != msg.ref {
+			return m, nil
+		}
+		m.imageDetailLoading = false
+		if msg.err != nil {
+			m.imageDetailErr = friendlyDockerError(msg.err)
+			return m, nil
+		}
+		m.imageDetailLayers = msg.layers
+		m.imageDetailScroll = 0
+		return m, nil
 	case imagePullDoneMsg:
 		m.imagePullStage = imagePullNone
+		m.actionProgress = nil
+		m.actionProgressText = ""
+		m.actionProgressPercent = 0
 		if msg.err != nil {
 			m.imageError = "pull " + msg.ref + ": " + friendlyDockerError(msg.err)
+			if low := strings.ToLower(msg.err.Error()); strings.Contains(low, "unauthorized") || strings.Contains(low, "denied") || strings.Contains(low, "authentication") {
+				m.imageError += " — press p, type the image, then Ctrl+L to save a registry login"
+			}
 			m.imageResult = ""
 			return m, nil
 		}
@@ -1977,7 +2029,7 @@ func (m Model) updateStep(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.networkResult = ""
 			return m, nil
 		}
-		m.networkNameDraft = ""
+		m.networkNameDraft, m.networkSubnetDraft, m.networkGatewayDraft = "", "", ""
 		m.networkError = ""
 		m.networkResult = "created network " + msg.name
 		return m, m.loadNetworksCmd()
@@ -3248,8 +3300,27 @@ func (m Model) applyResourceLimit() (tea.Model, tea.Cmd) {
 	return m, func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		return actionDoneMsg{label: label, err: provider.UpdateContainerResources(ctx, id, memoryBytes, nanoCPUs)}
+		return actionDoneMsg{label: label, err: applyContainerResources(ctx, provider, id, memoryBytes, nanoCPUs)}
 	}
+}
+
+// applyContainerResources updates a container's limits and then re-inspects it.
+// Docker's update endpoint treats 0 as "leave unchanged", so asking for "no
+// limit" can succeed on the wire yet change nothing; comparing the inspected
+// values turns that silent no-op into an error the user can act on.
+func applyContainerResources(ctx context.Context, provider app.Provider, id domain.ResourceID, memoryBytes, nanoCPUs int64) error {
+	if err := provider.UpdateContainerResources(ctx, id, memoryBytes, nanoCPUs); err != nil {
+		return err
+	}
+	got, err := provider.Container(ctx, id)
+	if err != nil {
+		return nil // the update itself succeeded; just can't confirm it
+	}
+	if got.MemoryBytes != memoryBytes || got.NanoCPUs != nanoCPUs {
+		return fmt.Errorf("the daemon kept memory %s and cpu %s; Docker may ignore 0 on an in-place update, so use Edit (m) to recreate the container without a limit",
+			formatMemoryBytes(got.MemoryBytes), formatNanoCPUs(got.NanoCPUs))
+	}
+	return nil
 }
 
 func (m Model) handleCopyKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {

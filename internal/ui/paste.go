@@ -466,7 +466,7 @@ func (m Model) pasteApplyCmd(spec app.ContainerCreateSpec, pullFirst bool, progr
 		}()
 		for _, name := range networksToCreate {
 			sendActionProgress(progress, "creating network "+name+"…")
-			if err := provider.CreateNetwork(ctx, name); err != nil {
+			if err := provider.CreateNetwork(ctx, app.NetworkSpec{Name: name}); err != nil {
 				return createDoneMsg{name: spec.Name, pasted: true, err: fmt.Errorf("creating network %s: %w", name, err)}
 			}
 			created = append(created, name)

@@ -157,6 +157,20 @@ func (m Model) handleVolumeCurationKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.volumeNameDraft = ""
 		m.volumeError = ""
 		m.volumeResult = ""
+	case "a":
+		// Select (or, when everything unused is already selected, clear) every
+		// removable volume — with d, this is prune.
+		all := true
+		for _, volume := range m.volumeItems {
+			if volume.Removable() && !m.volumeSelected[volume.Name] {
+				all = false
+			}
+		}
+		for _, volume := range m.volumeItems {
+			if volume.Removable() {
+				m.volumeSelected[volume.Name] = !all
+			}
+		}
 	case " ", "space":
 		if len(m.volumeItems) > 0 {
 			volume := m.volumeItems[m.volumeCursor]
@@ -233,7 +247,7 @@ func (m Model) volumeCurationOverlay(renderer tideui.Renderer) *tideui.Overlay {
 }
 
 func (m Model) volumeCommandStrip(renderer tideui.Renderer, width int) string {
-	text := "space select   N new   d delete   r refresh   esc close"
+	text := "space select   a all unused   N new   d delete   r refresh   esc close"
 	fg := renderer.Styles.Theme.Fg
 	bg := renderer.Styles.Theme.StatusBar
 	bold := false

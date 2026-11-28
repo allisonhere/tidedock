@@ -28,45 +28,49 @@ import (
 )
 
 type fakeProvider struct {
-	host             domain.Host
-	snapshot         domain.Snapshot
-	containers       map[string]domain.Container
-	stats            map[string]domain.ContainerStats
-	pingErr          error
-	starts           int
-	stops            int
-	restarts         int
-	restartPolicies  []string
-	restartRetries   []int
-	resourceMemories []int64
-	resourceCPUs     []int64
-	pauses           []bool
-	kills            int
-	creates          []app.ContainerCreateSpec
-	renamed          []string
-	removed          []domain.ResourceID
-	forced           []bool
-	started          []domain.ResourceID
-	pulled           []string
-	progressCalls    []app.PullProgress
-	removeErr        error
-	pullErr          error
-	createErr        error
-	renameErr        error
-	startErr         error
-	images           []domain.Image
-	imageRemoveErr   error
-	removedImages    []string
-	networks         []domain.Network
-	networkRemoveErr error
-	removedNetworks  []string
-	networkCreateErr error
-	createdNetworks  []string
-	volumes          []domain.Volume
-	volumeRemoveErr  error
-	removedVolumes   []string
-	volumeCreateErr  error
-	createdVolumes   []string
+	host                domain.Host
+	snapshot            domain.Snapshot
+	containers          map[string]domain.Container
+	stats               map[string]domain.ContainerStats
+	pingErr             error
+	starts              int
+	stops               int
+	restarts            int
+	restartPolicies     []string
+	restartRetries      []int
+	resourceMemories    []int64
+	resourceCPUs        []int64
+	pauses              []bool
+	kills               int
+	creates             []app.ContainerCreateSpec
+	renamed             []string
+	removed             []domain.ResourceID
+	forced              []bool
+	started             []domain.ResourceID
+	pulled              []string
+	progressCalls       []app.PullProgress
+	removeErr           error
+	pullErr             error
+	createErr           error
+	renameErr           error
+	startErr            error
+	images              []domain.Image
+	imageRemoveErr      error
+	imageHistory        []domain.ImageLayer
+	imageHistoryErr     error
+	historyRefs         []string
+	removedImages       []string
+	networks            []domain.Network
+	networkRemoveErr    error
+	removedNetworks     []string
+	networkCreateErr    error
+	createdNetworks     []string
+	createdNetworkSpecs []app.NetworkSpec
+	volumes             []domain.Volume
+	volumeRemoveErr     error
+	removedVolumes      []string
+	volumeCreateErr     error
+	createdVolumes      []string
 }
 
 func (f *fakeProvider) Host() domain.Host          { return f.host }
@@ -222,17 +226,22 @@ func (f *fakeProvider) RemoveImage(_ context.Context, ref string) error {
 	f.removedImages = append(f.removedImages, ref)
 	return f.imageRemoveErr
 }
+func (f *fakeProvider) ImageHistory(_ context.Context, ref string) ([]domain.ImageLayer, error) {
+	f.historyRefs = append(f.historyRefs, ref)
+	return f.imageHistory, f.imageHistoryErr
+}
 func (f *fakeProvider) Networks(context.Context) ([]domain.Network, error) { return f.networks, nil }
 func (f *fakeProvider) RemoveNetwork(_ context.Context, id string) error {
 	f.removedNetworks = append(f.removedNetworks, id)
 	return f.networkRemoveErr
 }
-func (f *fakeProvider) CreateNetwork(_ context.Context, name string) error {
-	f.createdNetworks = append(f.createdNetworks, name)
+func (f *fakeProvider) CreateNetwork(_ context.Context, spec app.NetworkSpec) error {
+	f.createdNetworks = append(f.createdNetworks, spec.Name)
+	f.createdNetworkSpecs = append(f.createdNetworkSpecs, spec)
 	if f.networkCreateErr != nil {
 		return f.networkCreateErr
 	}
-	f.networks = append(f.networks, domain.Network{ID: "created-" + name, Name: name, Driver: "bridge", Scope: "local"})
+	f.networks = append(f.networks, domain.Network{ID: "created-" + spec.Name, Name: spec.Name, Driver: "bridge", Scope: "local", Subnet: spec.Subnet})
 	return nil
 }
 func (f *fakeProvider) Volumes(context.Context) ([]domain.Volume, error) { return f.volumes, nil }
