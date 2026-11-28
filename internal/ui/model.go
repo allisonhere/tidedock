@@ -734,6 +734,8 @@ type Model struct {
 	composeCuratorMessage string
 	composeCuratorErr     string
 	composeCuratorEdit    string
+	// composeGit* back the Git clone/import flow (composeCuratorGit and
+	// composeCuratorGitPick) — the cloned repo's temp dir and its Compose files.
 	composeGitDir             string
 	composeGitFiles           []string
 	composeGitCursor          int
