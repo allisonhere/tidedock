@@ -107,7 +107,7 @@ var helpSections = []helpSection{
 			{"j / k", "move through images, networks, or volumes"},
 			{"Space", "select removable image, network, or volume"},
 			{"r", "reload curator data"},
-			{"c", "create a network or volume by name (networks/volumes)"},
+			{"N", "create a network or volume by name (networks/volumes)"},
 			{"p", "pull an image; a bare repository lists its tags (images)"},
 			{"d", "delete selected removable items"},
 			{"y / Enter", "confirm curator deletion"},
