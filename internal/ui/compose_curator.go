@@ -52,6 +52,7 @@ type composeCatalogBrowseMsg struct {
 type composeGitCloneMsg struct {
 	dir   string
 	files []string
+	url   string
 	err   error
 }
 
@@ -224,6 +225,8 @@ func (m Model) handleComposeCurationKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.handleComposeCuratorGitKey(msg)
 	case composeCuratorGitPick:
 		return m.handleComposeCuratorGitPickKey(msg)
+	case composeCuratorGitUpdate:
+		return m.handleComposeCuratorGitUpdateKey(msg)
 	}
 	switch msg.String() {
 	case "esc", "q":
@@ -301,6 +304,10 @@ func (m Model) handleComposeCurationKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.composeCuratorEditCursor = 0
 			m.composeCuratorMessage = "paste a git repository URL"
 			m.composeCuratorErr = ""
+		}
+	case "U":
+		if m.composeCuratorTab == composeCuratorCatalog {
+			return m.startComposeGitUpdate()
 		}
 	case "B":
 		if m.composeCuratorTab == composeCuratorCatalog {
@@ -1333,6 +1340,8 @@ func (m Model) composeCurationOverlay(renderer tideui.Renderer) *tideui.Overlay 
 		lines = append(lines, m.composeGitPromptLines(renderer, contentWidth)...)
 	} else if m.composeCuratorMode == composeCuratorGitPick {
 		lines = append(lines, m.composeGitPickLines(renderer, contentWidth)...)
+	} else if m.composeCuratorMode == composeCuratorGitUpdate {
+		lines = append(lines, m.composeGitUpdateLines(renderer, contentWidth)...)
 	} else {
 		lines = append(lines, "", m.composeCuratorHeader(contentWidth))
 		rows := m.composeCuratorRows()
@@ -1359,7 +1368,7 @@ func (m Model) composeCuratorCommandStrip(renderer tideui.Renderer, width int) s
 	text := "tab catalog   enter/e library edit   s save   n note   / type filter   r refresh   esc close"
 	if m.composeCuratorTab == composeCuratorCatalog {
 		tab = "CATALOG"
-		text = "tab running   A add   G git   B browse   N new   enter preview   e edit   c create   S draft   M live   f " + m.composeStatusLabel()
+		text = "tab running   A add   G git   U sync   B browse   N new   enter preview   e edit   c create   S draft   M live   f " + m.composeStatusLabel()
 	}
 	switch m.composeCuratorMode {
 	case composeCuratorNote:
@@ -1384,6 +1393,8 @@ func (m Model) composeCuratorCommandStrip(renderer tideui.Renderer, width int) s
 		text = "CLONE GIT REPO   paste URL   enter clone   esc cancel"
 	case composeCuratorGitPick:
 		text = "CHOOSE COMPOSE FILE   enter import   esc back"
+	case composeCuratorGitUpdate:
+		text = "UPDATE FROM GIT   y apply   esc cancel"
 	}
 	text = ansi.Truncate(" "+tab+" · "+text, max(1, width), "…")
 	return lipgloss.NewStyle().Background(renderer.Styles.Theme.StatusBar).Foreground(renderer.Styles.Theme.Fg).Width(width).Render(text)
@@ -1428,9 +1439,11 @@ func (m Model) composeCatalogPreviewLines(renderer tideui.Renderer, width int) [
 		metaStyle.Render("Note     " + ansi.Truncate(note, max(1, width-9), "…")),
 		metaStyle.Render("Sources  " + ansi.Truncate(sources, max(1, width-9), "…")),
 		metaStyle.Render("Primary  " + ansi.Truncate(primary, max(1, width-9), "…")),
-		"",
-		"Preview",
 	}
+	if entry.GitURL != "" {
+		lines = append(lines, metaStyle.Render("Git      "+ansi.Truncate(entry.GitURL+" : "+entry.GitFile+"   (U to update)", max(1, width-9), "…")))
+	}
+	lines = append(lines, "", "Preview")
 	previewHeight := max(4, min(12, m.height-18))
 	previewStyle := lipgloss.NewStyle().Width(width).Background(composeEditorBG)
 	preview := highlightComposeYAML(content)

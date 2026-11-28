@@ -116,6 +116,19 @@ func TestFromEventMessageMapsContainerEvent(t *testing.T) {
 	}
 }
 
+func TestFromEventMessageCarriesTheContainerName(t *testing.T) {
+	got := FromEventMessage("local", events.Message{
+		Action: events.ActionStart,
+		Actor:  events.Actor{ID: "abcdef", Attributes: map[string]string{"name": "radarr-1", "image": "radarr"}},
+	})
+	if got.Name != "radarr-1" {
+		t.Fatalf("Name = %q, want radarr-1 from the actor attributes", got.Name)
+	}
+	if bare := FromEventMessage("local", events.Message{Actor: events.Actor{ID: "x"}}); bare.Name != "" {
+		t.Fatalf("Name = %q for an event with no attributes, want empty", bare.Name)
+	}
+}
+
 // TestFromInspectCapturesNetworkMode guards the paste bug where a
 // host-networked container's "host" network was treated as a normal
 // attachment — Docker rejects that with "container must be created in host

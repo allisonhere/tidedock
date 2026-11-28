@@ -33,6 +33,7 @@ import (
 	"github.com/allisonhere/whatthedock/internal/domain"
 	"github.com/allisonhere/whatthedock/internal/registry"
 	"github.com/allisonhere/whatthedock/internal/systems"
+	"github.com/allisonhere/whatthedock/internal/templates"
 	"github.com/allisonhere/whatthedock/internal/update"
 )
 
@@ -88,6 +89,8 @@ const (
 	overlayRestoreComposeConfirm
 	overlayRestartPolicy
 	overlayResourceLimit
+	overlayActivity
+	overlayTemplates
 )
 
 type createCatalogMode int
@@ -120,6 +123,7 @@ const (
 	composeCuratorDelete
 	composeCuratorGit
 	composeCuratorGitPick
+	composeCuratorGitUpdate
 )
 
 type composeStatusFilter int
@@ -583,6 +587,18 @@ type Model struct {
 	// same way, reset when the overlay opens.
 	restartPolicyCursor int
 
+	// activityLog is the in-memory Docker event history behind overlayActivity
+	// (see activity_log.go); activityScroll is the highlighted row, newest = 0.
+	activityLog    []activityEntry
+	activityScroll int
+
+	// templateList/templateFilter/templateCursor/templateNote back
+	// overlayTemplates (see templates_overlay.go).
+	templateList   []templates.Template
+	templateFilter string
+	templateCursor int
+	templateNote   string
+
 	// resourceLimitKind is "" when overlayResourceLimit is closed, else "cpu"
 	// or "memory" — which Inspector Limits field is being edited. resourceLimitDraft
 	// is the raw text being typed, parsed only on apply (see applyResourceLimit).
@@ -764,6 +780,8 @@ type Model struct {
 	composeGitDir             string
 	composeGitFiles           []string
 	composeGitCursor          int
+	composeGitURL             string
+	composeGitUpdate          gitUpdate
 	composeCuratorEditCursor  int
 	composeCuratorEditor      editorArea
 	composeCuratorEditEntryID string
@@ -1626,6 +1644,7 @@ func (m Model) updateStep(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.epoch != m.systemEpoch {
 			return m, nil
 		}
+		m.recordActivity(msg.event)
 		alreadyDirty := m.snapshotDirty
 		m.snapshotDirty = true
 		if alreadyDirty {
@@ -2052,6 +2071,8 @@ func (m Model) updateStep(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleComposeCatalogBrowseMsg(msg)
 	case composeGitCloneMsg:
 		return m.handleComposeGitCloneMsg(msg)
+	case composeGitUpdateMsg:
+		return m.handleComposeGitUpdateMsg(msg)
 	case ripple.SubmitMsg:
 		if m.overlay == overlayComposeCuration && m.composeCuratorMode == composeCuratorEditFile {
 			m.saveComposeCatalogEditor()
@@ -2261,6 +2282,7 @@ func (m Model) updateStep(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.activeSystem = msg.system.ID
 		m.connectedSystem = msg.system
 		m.systemEpoch++
+		m.activityLog = nil
 		m.overlay = overlayNone
 		m.resetDockerState()
 		m.saveSettings()
@@ -2493,6 +2515,10 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, copyTextCmd(text)
 		}
 		m.openCopyOverlay()
+	case "E":
+		return m.openActivityLog()
+	case "t":
+		return m.openTemplates()
 	case "o":
 		m.openOpenOverlay()
 	case "alt+r":
@@ -2800,6 +2826,10 @@ func (m Model) handleOverlayKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.handleRestartPolicyKey(msg)
 	case overlayResourceLimit:
 		return m.handleResourceLimitKey(msg)
+	case overlayActivity:
+		return m.handleActivityKey(msg)
+	case overlayTemplates:
+		return m.handleTemplatesKey(msg)
 	}
 	return m, nil
 }
@@ -4329,6 +4359,10 @@ func (m Model) executeCommand(id actions.ID) (tea.Model, tea.Cmd) {
 		m.focus = paneActivity
 		m.mode = activityProblems
 		m.syncProblemCursor()
+	case actions.ShowActivity:
+		return m.openActivityLog()
+	case actions.ShowTemplates:
+		return m.openTemplates()
 	case actions.ShowStats:
 		m.focus = paneActivity
 		m.mode = activityStats
@@ -6633,6 +6667,9 @@ func friendlyDockerError(err error) string {
 		// end refused to open the remote Docker socket (typically the remote
 		// user isn't in the docker group) and ssh dropped it.
 		return "the SSH tunnel is up but the remote Docker socket refused the connection; check the remote user can use Docker (for example, is in the docker group)"
+	case strings.Contains(text, "toomanyrequests"), strings.Contains(text, "pull rate limit"):
+		// Docker Hub throttles anonymous (and free-account) pulls per IP.
+		return "Docker Hub's pull rate limit was reached — save a docker.io login (Curate Docker images → p → type an image → Ctrl+L) or wait a few hours; " + strings.TrimSpace(text)
 	default:
 		return text
 	}

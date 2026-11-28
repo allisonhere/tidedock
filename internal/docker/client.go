@@ -510,6 +510,7 @@ func FromEventMessage(host domain.HostID, msg events.Message) domain.ContainerEv
 	return domain.ContainerEvent{
 		ID:     domain.ResourceID{Host: host, ID: msg.Actor.ID},
 		Action: string(msg.Action),
+		Name:   msg.Actor.Attributes["name"],
 		Time:   eventTime,
 	}
 }
@@ -556,16 +557,28 @@ func (p *LocalProvider) UpdateRestartPolicy(ctx context.Context, id domain.Resou
 }
 
 // UpdateContainerResources applies CPU/memory limits to a running container
-// via ContainerUpdate — no recreate needed. Mirrors the create path's
-// resource handling (CreateContainer sets the same two fields), so a value
-// of 0 means "no limit", matching `docker update --memory 0 --cpus 0`.
+// via ContainerUpdate — no recreate needed. A value of 0 is sent as 0, which
+// Docker's update endpoint may treat as "unchanged" (the UI re-inspects to
+// catch that).
+//
+// Docker refuses to raise the memory limit above an already-set swap limit
+// unless swap is updated in the same call, so when that would happen the swap
+// limit moves with it: it keeps swap disabled (swap == memory) if it was
+// disabled, and otherwise keeps Docker's own default of twice the memory.
 func (p *LocalProvider) UpdateContainerResources(ctx context.Context, id domain.ResourceID, memoryBytes, nanoCPUs int64) error {
-	_, err := p.cli.ContainerUpdate(ctx, id.ID, container.UpdateConfig{
-		Resources: container.Resources{
-			Memory:   memoryBytes,
-			NanoCPUs: nanoCPUs,
-		},
-	})
+	resources := container.Resources{Memory: memoryBytes, NanoCPUs: nanoCPUs}
+	if memoryBytes > 0 {
+		if info, err := p.cli.ContainerInspect(ctx, id.ID); err == nil && info.ContainerJSONBase != nil && info.HostConfig != nil {
+			if swap := info.HostConfig.MemorySwap; swap > 0 && memoryBytes > swap {
+				if swap == info.HostConfig.Memory {
+					resources.MemorySwap = memoryBytes
+				} else {
+					resources.MemorySwap = memoryBytes * 2
+				}
+			}
+		}
+	}
+	_, err := p.cli.ContainerUpdate(ctx, id.ID, container.UpdateConfig{Resources: resources})
 	return err
 }
 

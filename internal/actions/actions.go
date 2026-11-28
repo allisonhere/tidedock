@@ -33,6 +33,8 @@ const (
 	FocusLogs      ID = "focus-logs"
 	ShowProblems   ID = "show-problems"
 	ShowStats      ID = "show-stats"
+	ShowActivity   ID = "show-activity"
+	ShowTemplates  ID = "show-templates"
 	OpenCopy       ID = "open-copy"
 	OpenPort       ID = "open-port"
 	OpenMount      ID = "open-mount"
@@ -91,6 +93,8 @@ func Catalog(selected *domain.Container) []Command {
 		{ID: ShowDashboard, Name: "Open dashboard", Shortcut: "d", Aliases: []string{"overview", "fleet"}, Enabled: true, Category: "Container Info"},
 		{ID: ShowProblems, Name: "Show problems", Shortcut: "p", Aliases: []string{"issues", "health", "unhealthy", "restarting"}, Enabled: true, Category: "Container Info"},
 		{ID: ShowStats, Name: "Show stats", Shortcut: "g", Aliases: []string{"graphs", "sparklines", "metrics", "cpu", "memory"}, Enabled: true, Category: "Container Info"},
+		{ID: ShowActivity, Name: "Show Docker activity", Shortcut: "E", Aliases: []string{"events", "history", "log", "recent", "audit"}, Enabled: true, Category: "Container Info"},
+		{ID: ShowTemplates, Name: "Deploy from template", Shortcut: "t", Aliases: []string{"templates", "app template", "marketplace", "catalog", "one-click", "quick deploy"}, Enabled: true, Category: "Container Management"},
 		{ID: OpenCopy, Name: "Copy selected detail", Shortcut: "c", Aliases: []string{"clipboard", "copy id", "copy port", "copy label", "copy mount"}, Enabled: hasContainer, Category: "Container Info"},
 		{ID: OpenPort, Name: "Open selected port", Shortcut: "o", Aliases: []string{"browser", "url", "localhost", "published port"}, Enabled: hasOpenPort(selected), Category: "Container Info"},
 		{ID: OpenMount, Name: "Open selected mount", Shortcut: "o", Aliases: []string{"folder", "path", "volume", "bind mount"}, Enabled: hasOpenMount(selected), Category: "Container Info"},

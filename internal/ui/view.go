@@ -2877,6 +2877,10 @@ func (m Model) renderOverlay(renderer tideui.Renderer) *tideui.Overlay {
 		return m.restartPolicyOverlay(renderer)
 	case overlayResourceLimit:
 		return m.resourceLimitOverlay(renderer)
+	case overlayActivity:
+		return m.activityOverlay(renderer)
+	case overlayTemplates:
+		return m.templatesOverlay(renderer)
 	default:
 		return nil
 	}

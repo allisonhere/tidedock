@@ -39,6 +39,11 @@ type Entry struct {
 	SourcePaths  []string    `json:"sourcePaths,omitempty"`
 	PrimaryFile  string      `json:"primaryFile,omitempty"`
 	Files        []EntryFile `json:"files,omitempty"`
+	// GitURL and GitFile record where an entry imported from Git came from: the
+	// repository URL and the Compose file's path inside it, so the entry can be
+	// refreshed from the same place later. Empty for every other entry.
+	GitURL  string `json:"gitUrl,omitempty"`
+	GitFile string `json:"gitFile,omitempty"`
 }
 
 type EntryFile struct {
@@ -389,6 +394,22 @@ func SetTags(dir, id string, tags []string) error {
 		return nil
 	})
 }
+
+// SetGitSource records the Git repository URL and in-repo file path an entry
+// was imported from.
+func SetGitSource(dir, id, url, file string) error {
+	return updateEntry(dir, id, func(entry *Entry) error {
+		entry.GitURL = strings.TrimSpace(url)
+		entry.GitFile = strings.TrimSpace(file)
+		entry.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+		return nil
+	})
+}
+
+// StripNoteHeader removes the WhatTheDock note comment block that notes add to
+// the top of a stored file, leaving the Compose content itself — what to
+// compare against a fresh copy from elsewhere.
+func StripNoteHeader(content string) string { return removeNoteHeader(content) }
 
 func UpdatePrimaryFile(dir, id, content string) error {
 	if strings.TrimSpace(content) == "" {

@@ -35,6 +35,7 @@ var helpSections = []helpSection{
 			{"Alt+p", "pause or unpause selected container"},
 			{"s", "start/stop selected container"},
 			{"n", "create container or Compose service"},
+			{"t", "deploy from a template: pick one, then review the prefilled create form"},
 			{"m", "edit selected service; on stack row, edit whole stack"},
 			{"C", "clone selected container or Compose service under a new name"},
 			{"y", "Container Clipboard: yank selected container's configuration"},
@@ -60,6 +61,7 @@ var helpSections = []helpSection{
 			{"p", "show problems"},
 			{"a", "analyze selected problem with AI while Problems is focused"},
 			{"g", "show stats graphs"},
+			{"E", "Docker activity: recent container events (start, die, restart, health) since launch"},
 		},
 	},
 	{
@@ -86,6 +88,7 @@ var helpSections = []helpSection{
 			{"f", "filter catalog entries"},
 			{"A", "add draft from URL or path"},
 			{"G", "clone a git repository and add one of its Compose files as a draft"},
+			{"U", "sync a Git-imported entry: re-fetch its file, review the diff, then apply"},
 			{"B", "browse for a Compose file and add it as a draft"},
 			{"N", "create a blank draft"},
 			{"Enter / l", "preview catalog entry"},

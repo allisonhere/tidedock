@@ -26,7 +26,7 @@ type recordedRequest struct {
 // other request, returning an empty 200/201 JSON object. The real Docker
 // client talks to it, so these tests pin the exact wire requests the new
 // provider methods send without needing a live daemon.
-func fakeDaemon(t *testing.T) (*LocalProvider, func() []recordedRequest) {
+func fakeDaemon(t *testing.T, replies ...map[string]string) (*LocalProvider, func() []recordedRequest) {
 	t.Helper()
 	var mu sync.Mutex
 	var got []recordedRequest
@@ -46,6 +46,12 @@ func fakeDaemon(t *testing.T) (*LocalProvider, func() []recordedRequest) {
 		mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
+		for suffix, body := range replies0(replies) {
+			if strings.HasSuffix(r.URL.Path, suffix) {
+				_, _ = w.Write([]byte(body))
+				return
+			}
+		}
 		if strings.HasSuffix(r.URL.Path, "/history") {
 			_, _ = w.Write([]byte(`[{"Id":"sha256:l2","Created":1700000000,"CreatedBy":"CMD [\"/run\"]","Size":0},{"Id":"<missing>","Created":1690000000,"CreatedBy":"ADD rootfs /","Size":8388608}]`))
 			return
@@ -66,6 +72,17 @@ func fakeDaemon(t *testing.T) (*LocalProvider, func() []recordedRequest) {
 		defer mu.Unlock()
 		return append([]recordedRequest(nil), got...)
 	}
+}
+
+// replies0 flattens fakeDaemon's optional reply maps (path suffix -> JSON body).
+func replies0(replies []map[string]string) map[string]string {
+	out := map[string]string{}
+	for _, r := range replies {
+		for k, v := range r {
+			out[k] = v
+		}
+	}
+	return out
 }
 
 func lastRequest(t *testing.T, requests func() []recordedRequest) recordedRequest {
@@ -223,5 +240,43 @@ func TestImageHistoryMapsLayers(t *testing.T) {
 	}
 	if len(layers) != 2 || layers[0].CreatedBy != `CMD ["/run"]` || layers[1].Size != 8388608 || layers[0].Created.Unix() != 1700000000 {
 		t.Fatalf("layers = %+v, want both entries mapped in order with size and time", layers)
+	}
+}
+
+func TestRaisingMemoryAboveSwapMovesSwapToo(t *testing.T) {
+	const mib = 1 << 20
+	id := domain.ResourceID{Host: "test", ID: "abc123"}
+	cases := []struct {
+		name     string
+		hostCfg  string
+		memory   int64
+		wantSwap float64
+	}{
+		{"default 2x swap, raised above it", `{"HostConfig":{"Memory":268435456,"MemorySwap":536870912}}`, 1024 * mib, 2048 * mib},
+		{"swap disabled stays disabled", `{"HostConfig":{"Memory":268435456,"MemorySwap":268435456}}`, 1024 * mib, 1024 * mib},
+		{"raised but still under swap leaves swap alone", `{"HostConfig":{"Memory":268435456,"MemorySwap":536870912}}`, 400 * mib, 0},
+		{"unlimited swap leaves swap alone", `{"HostConfig":{"Memory":268435456,"MemorySwap":-1}}`, 1024 * mib, 0},
+		{"no existing limits leaves swap alone", `{"HostConfig":{}}`, 1024 * mib, 0},
+	}
+	for _, c := range cases {
+		p, requests := fakeDaemon(t, map[string]string{"/containers/abc123/json": c.hostCfg})
+		if err := p.UpdateContainerResources(context.Background(), id, c.memory, 0); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		body := lastRequest(t, requests).body
+		if body["Memory"] != float64(c.memory) || body["MemorySwap"] != c.wantSwap {
+			t.Fatalf("%s: Memory=%v MemorySwap=%v, want %d and %v", c.name, body["Memory"], body["MemorySwap"], c.memory, c.wantSwap)
+		}
+	}
+}
+
+func TestClearingMemoryDoesNotInspectOrTouchSwap(t *testing.T) {
+	p, requests := fakeDaemon(t)
+	if err := p.UpdateContainerResources(context.Background(), domain.ResourceID{ID: "abc123"}, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	all := requests()
+	if len(all) != 1 || !strings.HasSuffix(all[0].path, "/update") || all[0].body["MemorySwap"] != float64(0) {
+		t.Fatalf("requests = %+v, want a single update with no swap change", all)
 	}
 }

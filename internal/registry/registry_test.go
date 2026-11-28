@@ -194,3 +194,64 @@ func TestListTagsDockerHubFetchesTokenFirst(t *testing.T) {
 		t.Fatalf("tags request Authorization = %q, want Bearer hubtok", tagsAuth)
 	}
 }
+
+func TestListTagsFollowsLinkPagination(t *testing.T) {
+	var queries []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		queries = append(queries, r.URL.RawQuery)
+		switch r.URL.Query().Get("last") {
+		case "":
+			w.Header().Set("Link", `</v2/team/app/tags/list?last=b&n=200>; rel="next"`)
+			w.Write([]byte(`{"tags":["a","b"]}`))
+		case "b":
+			w.Header().Set("Link", `</v2/team/app/tags/list?last=d&n=200>; rel="next"`)
+			w.Write([]byte(`{"tags":["c","d"]}`))
+		default:
+			w.Write([]byte(`{"tags":["e"]}`))
+		}
+	}))
+	defer srv.Close()
+
+	tags, err := Client{}.ListTags(context.Background(), hostOf(srv)+"/team/app")
+	if err != nil || strings.Join(tags, ",") != "a,b,c,d,e" {
+		t.Fatalf("tags=%v err=%v, want all three pages in order", tags, err)
+	}
+	if !strings.Contains(queries[0], "n=200") {
+		t.Fatalf("first request query = %q, want a page size", queries[0])
+	}
+}
+
+func TestListTagsDoesNotFollowLinkToAnotherHostOrSendItTheToken(t *testing.T) {
+	var otherHit bool
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		otherHit = true
+		w.Write([]byte(`{"tags":["evil"]}`))
+	}))
+	defer other.Close()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Link", `<`+other.URL+`/v2/team/app/tags/list?last=a>; rel="next"`)
+		w.Write([]byte(`{"tags":["a"]}`))
+	}))
+	defer srv.Close()
+
+	tags, err := Client{}.ListTags(context.Background(), hostOf(srv)+"/team/app")
+	if err != nil || strings.Join(tags, ",") != "a" || otherHit {
+		t.Fatalf("tags=%v err=%v otherHit=%v, want only the first host's page", tags, err, otherHit)
+	}
+}
+
+func TestListTagsKeepsEarlierPagesWhenALaterOneFails(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("last") != "" {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Link", `</v2/team/app/tags/list?last=b>; rel="next"`)
+		w.Write([]byte(`{"tags":["a","b"]}`))
+	}))
+	defer srv.Close()
+	tags, err := Client{}.ListTags(context.Background(), hostOf(srv)+"/team/app")
+	if err != nil || strings.Join(tags, ",") != "a,b" {
+		t.Fatalf("tags=%v err=%v, want the first page kept", tags, err)
+	}
+}

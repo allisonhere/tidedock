@@ -264,6 +264,49 @@ func TestReplaceStackKeepsOriginalWhenReplacementInvalid(t *testing.T) {
 	}
 }
 
+func TestGitSourceSurvivesReloadAndNoteHeaderIsStrippable(t *testing.T) {
+	dir := t.TempDir()
+	entry, err := Save(dir, "stack", "services:\n  web:\n    image: nginx\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := SetGitSource(dir, entry.ID, " https://example.com/r.git ", "deploy/compose.yml"); err != nil {
+		t.Fatal(err)
+	}
+	if err := UpdateNote(dir, entry.ID, "from upstream"); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := Load(dir)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("entries=%v err=%v", entries, err)
+	}
+	if entries[0].GitURL != "https://example.com/r.git" || entries[0].GitFile != "deploy/compose.yml" {
+		t.Fatalf("git source = %q %q, want the trimmed URL and path", entries[0].GitURL, entries[0].GitFile)
+	}
+	stored, err := Read(dir, entry.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(stored, NoteHeaderStart) {
+		t.Fatalf("stored file has no note header:\n%s", stored)
+	}
+	if got := StripNoteHeader(stored); strings.Contains(got, NoteHeaderStart) || !strings.Contains(got, "image: nginx") {
+		t.Fatalf("StripNoteHeader left %q, want just the compose content", got)
+	}
+}
+
+func TestEntriesWithoutGitFieldsStillLoad(t *testing.T) {
+	dir := t.TempDir()
+	entry, err := Save(dir, "plain", "services: {}\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := Load(dir)
+	if err != nil || len(entries) != 1 || entries[0].ID != entry.ID || entries[0].GitURL != "" {
+		t.Fatalf("entries=%v err=%v, want the entry with no git source", entries, err)
+	}
+}
+
 func contains(value, substr string) bool {
 	return strings.Contains(value, substr)
 }

@@ -58,6 +58,19 @@ only re-cut a build are folded into the nearest entry.
 - Compose catalog: `G` clones a Git repository (shallow), lists its Compose
   files, and adds the one you pick as a draft. Needs `git` on the machine running
   WhatTheDock.
+- Compose catalog: `U` re-fetches a Git-imported entry from its repository,
+  shows a diff, and updates the entry on confirmation. Entries now remember
+  their repository URL and file path.
+- `t` opens an app-template picker (Nginx, PostgreSQL, MariaDB, Redis, MinIO,
+  Grafana, Prometheus, Uptime Kuma, Vaultwarden, Jellyfin, Adminer, Whoami) that
+  opens the create form prefilled. A `templates.json` next to the settings file
+  in Portainer's v2 format adds more. Built-in secrets are left blank.
+- `E` shows recent Docker events (start, die, restart, health…) with container
+  names, newest first. In memory since launch; cleared on system switch.
+- Docker Hub's pull rate-limit error now says what to do (save a docker.io
+  login). Tag lists follow the registry's pagination. Raising a container's
+  memory limit above its swap limit now updates swap too, so Docker no longer
+  rejects it.
 
 ### Fixed
 - An empty argument in a container's command was dropped when the command was

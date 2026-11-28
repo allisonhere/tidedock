@@ -36,7 +36,10 @@ type Host struct {
 type ContainerEvent struct {
 	ID     ResourceID
 	Action string
-	Time   time.Time
+	// Name is the container's name when the event carried one (Docker puts it
+	// in the actor attributes); empty otherwise.
+	Name string
+	Time time.Time
 }
 
 type ContainerState string

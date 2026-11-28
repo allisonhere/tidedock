@@ -121,6 +121,8 @@ That is usually faster than remembering every key.
 | `Alt+r` | Restart the selected container |
 | `Alt+p` | Pause or unpause the selected container (Kill is in `Ctrl+K`) |
 | `n` | Create a container or Compose service |
+| `t` | Deploy from a template (opens the create form prefilled) |
+| `E` | Docker activity: recent container events since launch |
 | `m` | Edit the selected service; on a stack row, edit the whole stack |
 | `C` | Clone the selected container/service |
 | `y` | Yank the selected container's configuration (Container Clipboard) |
@@ -225,6 +227,7 @@ Catalog keys:
 | `f` | Filter entries |
 | `A` | Add a draft from a URL or path |
 | `G` | Clone a Git repository and add one of its Compose files as a draft |
+| `U` | Sync an entry imported from Git: re-fetch the file, show the diff, apply on `y` |
 | `B` | Browse for a Compose file and add it as a draft |
 | `N` | Start a blank draft |
 | `Enter` / `l` | Preview an entry |
@@ -299,6 +302,36 @@ under Limits edits the limit of a running container in place: cores for CPU
 remove the limit, but Docker can ignore that for a running container; WhatTheDock
 checks the container afterwards and tells you if the old value is still in place
 (use Edit, `m`, to recreate it without a limit).
+
+## Templates
+
+Press `t` (or `Ctrl+K` → *Deploy from template*) to pick a ready-made container:
+Nginx, PostgreSQL, MariaDB, Redis, MinIO, Grafana, Prometheus, Uptime Kuma,
+Vaultwarden, Jellyfin, Adminer, Whoami. Type to filter, `Enter` to open the
+normal create form prefilled with the template's image, ports, volumes and
+environment. Nothing is created until you confirm that form, so every field can
+still be changed. Secrets (database passwords and the like) are always left
+blank for you to fill in.
+
+Add your own by putting a `templates.json` next to your settings file, in
+Portainer's template format (version 2: `{"templates": [...]}`), so an existing
+Portainer list can be reused. Container templates are used; stack templates and
+Windows-only entries are skipped, and the picker says how many.
+
+## Docker Activity
+
+`E` shows the Docker events WhatTheDock has seen since it started, newest first
+(start, stop, die, restart, health changes; `exec` noise is left out), with the
+container's name. `c` copies the list. It is kept in memory only and cleared
+when you switch systems.
+
+## Git-imported Compose files
+
+A catalog entry added with `G` remembers its repository and file. Select it and
+press `U` to fetch the latest copy: you get a diff of what changed, and `y`
+replaces the entry's file (its note and tags are kept; any local edits to the
+file are replaced, and it goes back to draft). Updates are manual; nothing polls
+the repository.
 
 ## Shut Down / Reboot Host
 

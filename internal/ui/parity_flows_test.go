@@ -698,3 +698,11 @@ func TestSpaceOnAnInUseRowSaysWhyItCannotBeSelected(t *testing.T) {
 		t.Fatalf("image: selected=%v result=%q", i.imageSelected, i.imageResult)
 	}
 }
+
+func TestDockerHubRateLimitErrorPointsAtLogin(t *testing.T) {
+	raw := errors.New("toomanyrequests: You have reached your unauthenticated pull rate limit")
+	got := friendlyDockerError(raw)
+	if !strings.Contains(got, "Ctrl+L") || !strings.Contains(got, "toomanyrequests") {
+		t.Fatalf("friendlyDockerError = %q, want the login hint and the registry's own text", got)
+	}
+}

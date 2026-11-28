@@ -17,6 +17,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 )
 
@@ -116,7 +117,7 @@ func (c Client) ListTags(ctx context.Context, ref string) ([]string, error) {
 	if c.Login != nil {
 		user, pass, hasLogin = c.Login(LoginHost(host))
 	}
-	tagsURL := baseURL(host) + "/v2/" + repo + "/tags/list"
+	tagsURL := baseURL(host) + "/v2/" + repo + "/tags/list?n=" + strconv.Itoa(tagsPageSize)
 
 	authorization := ""
 	if isDockerHub(host) {
@@ -172,13 +173,75 @@ func (c Client) ListTags(ctx context.Context, ref string) ([]string, error) {
 	default:
 		return nil, fmt.Errorf("registry: tags returned %s", resp.Status)
 	}
+	tags, next, err := decodeTagsPage(resp)
+	if err != nil {
+		return nil, err
+	}
+	first, _ := url.Parse(tagsURL)
+	for page := 1; next != "" && page < maxTagsPages; page++ {
+		// Never follow a Link to another host: the request carries our token.
+		if u, err := url.Parse(next); err != nil || first == nil || u.Host != first.Host {
+			break
+		}
+		more, following, err := c.nextTagsPage(ctx, next, authorization)
+		if err != nil {
+			break // keep what was read; the list may be incomplete
+		}
+		tags = append(tags, more...)
+		next = following
+	}
+	return tags, nil
+}
+
+// Registries paginate the tag list; ask for big pages and follow Link
+// headers, but stop at maxTagsPages*tagsPageSize tags.
+const (
+	tagsPageSize = 200
+	maxTagsPages = 10
+)
+
+func (c Client) nextTagsPage(ctx context.Context, u, authorization string) ([]string, string, error) {
+	resp, err := c.get(ctx, u, authorization)
+	if err != nil {
+		return nil, "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, "", fmt.Errorf("registry: tags returned %s", resp.Status)
+	}
+	return decodeTagsPage(resp)
+}
+
+// decodeTagsPage reads one tags/list response and the absolute URL of the next
+// page from its Link header ("" when this is the last page).
+func decodeTagsPage(resp *http.Response) (tags []string, next string, err error) {
 	var out struct {
 		Tags []string `json:"tags"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&out); err != nil {
-		return nil, fmt.Errorf("registry: decode tags: %w", err)
+		return nil, "", fmt.Errorf("registry: decode tags: %w", err)
 	}
-	return out.Tags, nil
+	return out.Tags, nextLink(resp), nil
+}
+
+// nextLink extracts rel="next" from a Link header like
+// `</v2/x/tags/list?last=b&n=200>; rel="next"`, resolved against the request.
+func nextLink(resp *http.Response) string {
+	for _, header := range resp.Header.Values("Link") {
+		for _, part := range strings.Split(header, ",") {
+			target, params, ok := strings.Cut(part, ";")
+			if !ok || !strings.Contains(strings.ReplaceAll(params, " ", ""), `rel="next"`) {
+				continue
+			}
+			target = strings.Trim(strings.TrimSpace(target), "<>")
+			ref, err := url.Parse(target)
+			if err != nil || resp.Request == nil {
+				return ""
+			}
+			return resp.Request.URL.ResolveReference(ref).String()
+		}
+	}
+	return ""
 }
 
 func (c Client) get(ctx context.Context, u, authorization string) (*http.Response, error) {
