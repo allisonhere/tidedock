@@ -340,6 +340,19 @@ func (p *Provider) KillContainer(_ context.Context, id domain.ResourceID) error 
 	return p.StopContainer(context.Background(), id)
 }
 
+func (p *Provider) UpdateRestartPolicy(_ context.Context, id domain.ResourceID, policy string, maxRetries int) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	ctr, ok := p.containers[id.ID]
+	if !ok {
+		return fmt.Errorf("demo container %s no longer exists", id.ID)
+	}
+	ctr.RestartPolicy = policy
+	ctr.RestartMaxRetries = maxRetries
+	p.containers[id.ID] = ctr
+	return nil
+}
+
 func (p *Provider) RemoveContainer(_ context.Context, id domain.ResourceID, _ bool) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()

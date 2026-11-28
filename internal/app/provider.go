@@ -25,6 +25,11 @@ type Provider interface {
 	// KillContainer sends SIGKILL; the container can be started again.
 	KillContainer(context.Context, domain.ResourceID) error
 	RemoveContainer(ctx context.Context, id domain.ResourceID, force bool) error
+	// UpdateRestartPolicy sets a container's restart policy. policy is the
+	// Docker restart-policy name ("no", "always", "unless-stopped", or
+	// "on-failure"); maxRetries caps the retry count for "on-failure"
+	// (0 = unlimited) and is ignored for every other policy.
+	UpdateRestartPolicy(ctx context.Context, id domain.ResourceID, policy string, maxRetries int) error
 	PullImage(ctx context.Context, image string, onProgress func(PullProgress)) error
 	Images(context.Context) ([]domain.Image, error)
 	RemoveImage(context.Context, string) error

@@ -85,6 +85,7 @@ const (
 	overlayHostPowerPassword
 	overlayHostPowerProgress
 	overlayRestoreComposeConfirm
+	overlayRestartPolicy
 )
 
 type createCatalogMode int
@@ -567,6 +568,11 @@ type Model struct {
 
 	copyCursor int
 	openCursor int
+
+	// restartPolicyCursor is the selected option index in overlayRestartPolicy
+	// (see restartPolicyOptions) — stored alongside copyCursor/openCursor the
+	// same way, reset when the overlay opens.
+	restartPolicyCursor int
 
 	createDraft createDraft
 	// createField: every site that changes this to a new field (not just
@@ -2249,6 +2255,9 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m.selectProblem(m.problemCursor)
 		}
 		if m.focus == paneInspector {
+			if row, ok := m.currentInspectorFieldRow(); ok && row.restartPolicy {
+				return m.openRestartPolicy()
+			}
 			return m.openInspectorDetail()
 		}
 		if m.focus == paneTree {
@@ -2634,6 +2643,8 @@ func (m Model) handleOverlayKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.handleHostPowerPasswordKey(msg)
 	case overlayRestoreComposeConfirm:
 		return m.handleRestoreComposeConfirmKey(msg)
+	case overlayRestartPolicy:
+		return m.handleRestartPolicyKey(msg)
 	}
 	return m, nil
 }
@@ -2884,6 +2895,82 @@ func (m Model) startReplicate() (tea.Model, tea.Cmd) {
 		return actionDoneMsg{label: label, err: err}
 	}
 
+}
+
+// restartPolicyOptions is the fixed, ordered list the overlayRestartPolicy
+// picker presents — the four values Docker accepts for a restart policy.
+// restartPolicyIndex maps a container's current RestartPolicy string back to
+// an index, defaulting to "no" when it's empty (Docker reports no policy as
+// "no") or something this app doesn't recognize.
+var restartPolicyOptions = []string{"no", "always", "unless-stopped", "on-failure"}
+
+func restartPolicyIndex(policy string) int {
+	for i, option := range restartPolicyOptions {
+		if option == policy {
+			return i
+		}
+	}
+	return 0 // "no"
+}
+
+// openRestartPolicy opens the picker for the selected container's restart
+// policy, preselecting its current value. Reached from Enter on the
+// Inspector's "Restart" field (handleKey's enter case) — the field that
+// previously only opened the read-only value viewer.
+func (m Model) openRestartPolicy() (tea.Model, tea.Cmd) {
+	if m.selectedContainer() == nil {
+		return m, nil
+	}
+	m.restartPolicyCursor = restartPolicyIndex(m.selected.RestartPolicy)
+	m.overlay = overlayRestartPolicy
+	return m, nil
+}
+
+func (m *Model) moveRestartPolicyCursor(delta int) {
+	m.restartPolicyCursor = modIndex(m.restartPolicyCursor+delta, len(restartPolicyOptions))
+}
+
+// handleRestartPolicyKey drives overlayRestartPolicy: up/down/j/k move the
+// selection, enter applies it to the container, esc/q/n cancels.
+func (m Model) handleRestartPolicyKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "esc", "q", "n":
+		m.overlay = overlayNone
+	case "up", "k":
+		m.moveRestartPolicyCursor(-1)
+	case "down", "j", "tab":
+		m.moveRestartPolicyCursor(1)
+	case "enter":
+		return m.applyRestartPolicy()
+	}
+	return m, nil
+}
+
+// applyRestartPolicy writes the currently-selected policy to the selected
+// container via the provider. "on-failure" preserves the container's
+// existing retry cap (Docker only honors MaximumRetryCount for on-failure);
+// every other policy passes 0, which Docker ignores.
+func (m Model) applyRestartPolicy() (tea.Model, tea.Cmd) {
+	selected := m.selectedContainer()
+	if selected == nil {
+		m.overlay = overlayNone
+		return m, nil
+	}
+	policy := restartPolicyOptions[m.restartPolicyCursor]
+	maxRetries := 0
+	if policy == "on-failure" {
+		maxRetries = selected.RestartMaxRetries
+	}
+	provider, id := m.provider, selected.ID
+	label := "restart policy " + policy
+	m.overlay = overlayNone
+	m.busy = true
+	m.status, m.statusErr = "setting restart policy to "+policy+"…", false
+	return m, func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		return actionDoneMsg{label: label, err: provider.UpdateRestartPolicy(ctx, id, policy, maxRetries)}
+	}
 }
 
 func (m Model) handleCopyKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {

@@ -58,6 +58,9 @@ func (noopTargetProvider) KillContainer(context.Context, domain.ResourceID) erro
 func (noopTargetProvider) RemoveContainer(context.Context, domain.ResourceID, bool) error {
 	panic("not implemented")
 }
+func (noopTargetProvider) UpdateRestartPolicy(context.Context, domain.ResourceID, string, int) error {
+	panic("not implemented")
+}
 func (noopTargetProvider) PullImage(context.Context, string, func(app.PullProgress)) error {
 	panic("not implemented")
 }

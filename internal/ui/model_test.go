@@ -36,6 +36,8 @@ type fakeProvider struct {
 	starts           int
 	stops            int
 	restarts         int
+	restartPolicies  []string
+	restartRetries   []int
 	pauses           []bool
 	kills            int
 	creates          []app.ContainerCreateSpec
@@ -99,6 +101,16 @@ func (f *fakeProvider) StopContainer(context.Context, domain.ResourceID) error {
 }
 func (f *fakeProvider) RestartContainer(context.Context, domain.ResourceID) error {
 	f.restarts++
+	return nil
+}
+func (f *fakeProvider) UpdateRestartPolicy(_ context.Context, id domain.ResourceID, policy string, maxRetries int) error {
+	f.restartPolicies = append(f.restartPolicies, policy)
+	f.restartRetries = append(f.restartRetries, maxRetries)
+	if ctr, ok := f.containers[id.ID]; ok {
+		ctr.RestartPolicy = policy
+		ctr.RestartMaxRetries = maxRetries
+		f.containers[id.ID] = ctr
+	}
 	return nil
 }
 func (f *fakeProvider) SetContainerPaused(_ context.Context, id domain.ResourceID, paused bool) error {
@@ -602,6 +614,46 @@ func TestInspectorHeadersCanBeHighlighted(t *testing.T) {
 	view := ansi.Strip(model.View())
 	if !strings.Contains(view, "> RUNTIME") {
 		t.Fatalf("Inspector header is not visibly highlighted:\n%s", view)
+	}
+}
+
+func TestEnterOnRestartFieldOpensPolicyPickerAndApplies(t *testing.T) {
+	provider := newFakeProvider()
+	model := NewModel(provider)
+	model.snapshot = provider.snapshot
+	model.rows = model.buildRows()
+	for i, row := range model.rows {
+		if row.container != nil && row.container.ID.ID == "1" {
+			model.cursor = i
+			model.selectedID = row.container.ID
+			model.selected = row.container
+			break
+		}
+	}
+	model.width, model.height = 120, 30
+	model.focus = paneInspector
+	model.inspectorCursor = 4 // Runtime > Restart (policy)
+
+	// Enter opens the picker instead of the read-only value viewer.
+	updated, _ := model.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	got := updated.(Model)
+	if got.overlay != overlayRestartPolicy {
+		t.Fatalf("overlay = %v, want overlayRestartPolicy", got.overlay)
+	}
+	// Empty policy preselects "no" (index 0), the Docker default.
+	if got.restartPolicyCursor != 0 {
+		t.Fatalf("restartPolicyCursor = %d, want 0 (no) for empty policy", got.restartPolicyCursor)
+	}
+
+	// Enter again applies the selected policy to the container.
+	updated, cmd := got.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	got = updated.(Model)
+	if got.overlay != overlayNone {
+		t.Fatalf("overlay after apply = %v, want overlayNone", got.overlay)
+	}
+	runCmd(t, cmd)
+	if len(provider.restartPolicies) != 1 || provider.restartPolicies[0] != "no" {
+		t.Fatalf("restartPolicies = %v, want [no]", provider.restartPolicies)
 	}
 }
 

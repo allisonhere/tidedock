@@ -1939,6 +1939,10 @@ type inspectorRow struct {
 	// shared by this pane's inline rendering and the Enter overlay so the
 	// same coloring appears in both places.
 	valueKind string
+	// restartPolicy marks the one field whose Enter action is a picker
+	// (overlayRestartPolicy) rather than the read-only value viewer
+	// (openInspectorDetail). Set only on the Runtime > Restart field.
+	restartPolicy bool
 }
 
 // inspectorRows builds the Inspector pane's row list for the selected
@@ -1973,7 +1977,10 @@ func (m Model) inspectorRows() []inspectorRow {
 	addSection("Runtime")
 	addField("Status", inspectorStatusText(ctr), "", inspectorStatusColor(ctr), "")
 	addField("Uptime", uptimeText(ctr), "", activePalette.Muted, "")
-	addField("Restart", ctr.RestartPolicy, "", "", "")
+	// The Restart field is the entry point for changing the policy: its
+	// Enter opens overlayRestartPolicy instead of the read-only viewer
+	// (handleKey's enter case), and the "enter" suffix is the inline hint.
+	rows = append(rows, inspectorRow{kind: inspectorRowField, label: "Restart", display: ctr.RestartPolicy, value: ctr.RestartPolicy, suffix: "enter", restartPolicy: true})
 	addField("Restarts", fmt.Sprintf("%d", ctr.RestartCount), "", restartCountColor(ctr.RestartCount), "")
 
 	addSection("Image")
@@ -2858,6 +2865,8 @@ func (m Model) renderOverlay(renderer tideui.Renderer) *tideui.Overlay {
 		return m.hostPowerProgressOverlay(renderer)
 	case overlayRestoreComposeConfirm:
 		return m.restoreComposeConfirmOverlay(renderer)
+	case overlayRestartPolicy:
+		return m.restartPolicyOverlay(renderer)
 	default:
 		return nil
 	}
@@ -3248,6 +3257,35 @@ func windowAroundCursor(total, cursor, budget int) (start, end int) {
 		start = cursor
 	}
 	return start, start + budget
+}
+
+// restartPolicyOverlay renders the overlayRestartPolicy picker — a short,
+// fixed list of Docker restart-policy values with the selected container's
+// current policy preselected. Mirrors copyOverlay's list/selection shape
+// (no scrolling needed: the four options always fit).
+func (m Model) restartPolicyOverlay(renderer tideui.Renderer) *tideui.Overlay {
+	width := min(60, max(40, m.width-8))
+	contentWidth := width - 4
+	lines := make([]string, 0, len(restartPolicyOptions)+3)
+	selected := m.selectedContainer()
+	if selected != nil {
+		lines = append(lines, renderer.Styles.DetailMeta.Width(contentWidth).Render("Restart policy for "+selected.DisplayName()+":"))
+	}
+	lines = append(lines, "")
+	for i, option := range restartPolicyOptions {
+		lines = append(lines, renderer.RenderSoftRow(tideui.SoftRow{
+			Text:     option,
+			Selected: i == m.restartPolicyCursor,
+		}, contentWidth))
+	}
+	lines = append(lines, "", renderer.RenderSoftHints(contentWidth,
+		tideui.SoftHint{Key: "enter", Label: "apply"},
+		tideui.SoftHint{Key: "↑/↓", Label: "choose"},
+		tideui.SoftHint{Key: "esc", Label: "cancel"},
+	))
+	content := renderer.RenderSoftBody(width, strings.Join(lines, "\n"))
+	overlay := renderer.SoftPanelOverlay(tideui.SoftPanel{Prefix: "whatthedock", Title: "restart policy", Content: content, Width: width})
+	return &overlay
 }
 
 func (m Model) copyOverlay(renderer tideui.Renderer) *tideui.Overlay {

@@ -533,6 +533,20 @@ func (p *LocalProvider) RemoveContainer(ctx context.Context, id domain.ResourceI
 	return p.cli.ContainerRemove(ctx, id.ID, container.RemoveOptions{Force: force})
 }
 
+// UpdateRestartPolicy applies a new restart policy in place via Docker's
+// ContainerUpdate endpoint — no stop/recreate needed. MaximumRetryCount is
+// only honored for "on-failure"; Docker ignores it for the other policies
+// (and ContainerUpdate leaves the rest of the container config untouched).
+func (p *LocalProvider) UpdateRestartPolicy(ctx context.Context, id domain.ResourceID, policy string, maxRetries int) error {
+	_, err := p.cli.ContainerUpdate(ctx, id.ID, container.UpdateConfig{
+		RestartPolicy: container.RestartPolicy{
+			Name:              container.RestartPolicyMode(policy),
+			MaximumRetryCount: maxRetries,
+		},
+	})
+	return err
+}
+
 // PullImage decodes the pull's streamed JSON messages itself (rather than
 // delegating to jsonmessage.DisplayJSONMessagesStream, which formats them
 // for a human-readable io.Writer) so onProgress can drive a real status-bar
