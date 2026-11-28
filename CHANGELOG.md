@@ -72,6 +72,12 @@ only re-cut a build are folded into the nearest entry.
   memory limit above its swap limit now updates swap too, so Docker no longer
   rejects it.
 
+### Changed
+- Settings is restyled after TideMail's: a quiet sidebar with the active section
+  in capitals, rows marked by a left rail instead of a highlight bar, `●`/`○`
+  toggles, `‹›` on values you cycle, and a one-line description under every
+  setting.
+
 ### Fixed
 - An empty argument in a container's command was dropped when the command was
   shown or edited as text (`a "" b` became `a b`); it is quoted now so it
