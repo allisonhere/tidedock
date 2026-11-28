@@ -278,7 +278,7 @@ and delete, so `Esc` closes it without changing anything.
 list its tags from the registry and pick one, or `repo:tag` to pull directly.
 Tag listing works for Docker Hub and registries that allow anonymous access.
 
-In **Curate Docker networks** and **Curate Docker volumes**, `n` creates one by
+In **Curate Docker networks** and **Curate Docker volumes**, `c` creates one by
 name (default bridge network / local-driver volume).
 
 ## Limits And Restart Policy

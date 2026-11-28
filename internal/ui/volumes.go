@@ -152,7 +152,7 @@ func (m Model) handleVolumeCurationKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.volumeLoading = true
 		m.volumeError = ""
 		return m, m.loadVolumesCmd()
-	case "n":
+	case "c":
 		m.volumeCreating = true
 		m.volumeNameDraft = ""
 		m.volumeError = ""
@@ -233,7 +233,7 @@ func (m Model) volumeCurationOverlay(renderer tideui.Renderer) *tideui.Overlay {
 }
 
 func (m Model) volumeCommandStrip(renderer tideui.Renderer, width int) string {
-	text := "space select   n new   d delete   r refresh   esc close"
+	text := "space select   c create   d delete   r refresh   esc close"
 	fg := renderer.Styles.Theme.Fg
 	bg := renderer.Styles.Theme.StatusBar
 	bold := false

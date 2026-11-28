@@ -152,7 +152,7 @@ func (m Model) handleNetworkCurationKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.networkLoading = true
 		m.networkError = ""
 		return m, m.loadNetworksCmd()
-	case "n":
+	case "c":
 		m.networkCreating = true
 		m.networkNameDraft = ""
 		m.networkError = ""
@@ -233,7 +233,7 @@ func (m Model) networkCurationOverlay(renderer tideui.Renderer) *tideui.Overlay 
 }
 
 func (m Model) networkCommandStrip(renderer tideui.Renderer, width int) string {
-	text := "space select   n new   d delete   r refresh   esc close"
+	text := "space select   c create   d delete   r refresh   esc close"
 	fg := renderer.Styles.Theme.Fg
 	bg := renderer.Styles.Theme.StatusBar
 	bold := false
