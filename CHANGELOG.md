@@ -37,6 +37,18 @@ only re-cut a build are folded into the nearest entry.
 - Settings has an **About** section with **About WhatTheDock** (the About screen;
   `Esc` returns to Settings) and **View changelog**, which shows this file
   (bundled into the binary) in a scrollable overlay.
+- Inspector: `Enter` on **Restart** opens a picker (`no`, `always`,
+  `unless-stopped`, `on-failure`) that changes the container's restart policy in
+  place. `Enter` on the new **Limits** rows (CPU, Memory) edits the limit in place
+  (`0.5`/`2` cores; `512m`/`1g`/bytes; `0` removes the limit).
+- Curate Docker networks and volumes: `n` creates one by name.
+- Curate Docker images: `p` pulls an image. A bare repository (`nginx`,
+  `linuxserver/radarr`) lists its tags from the registry (Docker Hub, or any
+  registry that allows anonymous tag listing) so you can pick one; `repo:tag`
+  pulls directly. Registries that need a login are not supported yet.
+- Compose catalog: `G` clones a Git repository (shallow), lists its Compose
+  files, and adds the one you pick as a draft. Needs `git` on the machine running
+  WhatTheDock.
 
 ### Fixed
 - An empty argument in a container's command was dropped when the command was

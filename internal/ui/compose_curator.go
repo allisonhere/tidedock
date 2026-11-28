@@ -49,6 +49,12 @@ type composeCatalogBrowseMsg struct {
 	err     error
 }
 
+type composeGitCloneMsg struct {
+	dir   string
+	files []string
+	err   error
+}
+
 var composeFilesCommand = runDockerComposeFiles
 var composeHTTPClient = http.DefaultClient
 
@@ -214,6 +220,10 @@ func (m Model) handleComposeCurationKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.handleComposeCuratorEditorKey(msg)
 	case composeCuratorDelete:
 		return m.handleComposeCuratorDeleteKey(msg)
+	case composeCuratorGit:
+		return m.handleComposeCuratorGitKey(msg)
+	case composeCuratorGitPick:
+		return m.handleComposeCuratorGitPickKey(msg)
 	}
 	switch msg.String() {
 	case "esc", "q":
@@ -281,6 +291,15 @@ func (m Model) handleComposeCurationKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.composeCuratorEdit = ""
 			m.composeCuratorEditCursor = 0
 			m.composeCuratorMessage = "paste a URL or compose file path"
+			m.composeCuratorErr = ""
+		}
+	case "G":
+		if m.composeCuratorTab == composeCuratorCatalog {
+			m.discardComposeGitClone()
+			m.composeCuratorMode = composeCuratorGit
+			m.composeCuratorEdit = ""
+			m.composeCuratorEditCursor = 0
+			m.composeCuratorMessage = "paste a git repository URL"
 			m.composeCuratorErr = ""
 		}
 	case "B":
@@ -1310,6 +1329,10 @@ func (m Model) composeCurationOverlay(renderer tideui.Renderer) *tideui.Overlay 
 			tideui.SoftHint{Key: "y", Label: "delete catalog entry"},
 			tideui.SoftHint{Key: "esc", Label: "cancel"},
 		))
+	} else if m.composeCuratorMode == composeCuratorGit {
+		lines = append(lines, m.composeGitPromptLines(renderer, contentWidth)...)
+	} else if m.composeCuratorMode == composeCuratorGitPick {
+		lines = append(lines, m.composeGitPickLines(renderer, contentWidth)...)
 	} else {
 		lines = append(lines, "", m.composeCuratorHeader(contentWidth))
 		rows := m.composeCuratorRows()
@@ -1336,7 +1359,7 @@ func (m Model) composeCuratorCommandStrip(renderer tideui.Renderer, width int) s
 	text := "tab catalog   enter/e library edit   s save   n note   / type filter   r refresh   esc close"
 	if m.composeCuratorTab == composeCuratorCatalog {
 		tab = "CATALOG"
-		text = "tab running   A add   B browse   N new   enter preview   e edit   c create   S draft   M live   f " + m.composeStatusLabel()
+		text = "tab running   A add   G git   B browse   N new   enter preview   e edit   c create   S draft   M live   f " + m.composeStatusLabel()
 	}
 	switch m.composeCuratorMode {
 	case composeCuratorNote:
@@ -1357,6 +1380,10 @@ func (m Model) composeCuratorCommandStrip(renderer tideui.Renderer, width int) s
 		text = "EDIT COMPOSE YAML   ctrl+s save   esc cancel"
 	case composeCuratorDelete:
 		text = "DELETE CATALOG ENTRY?   y/enter delete   n/esc cancel"
+	case composeCuratorGit:
+		text = "CLONE GIT REPO   paste URL   enter clone   esc cancel"
+	case composeCuratorGitPick:
+		text = "CHOOSE COMPOSE FILE   enter import   esc back"
 	}
 	text = ansi.Truncate(" "+tab+" · "+text, max(1, width), "…")
 	return lipgloss.NewStyle().Background(renderer.Styles.Theme.StatusBar).Foreground(renderer.Styles.Theme.Fg).Width(width).Render(text)

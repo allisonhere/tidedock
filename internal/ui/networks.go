@@ -84,6 +84,15 @@ func (m Model) removeNetworksCmd(refs []string) tea.Cmd {
 	}
 }
 
+func (m Model) createNetworkCmd(name string) tea.Cmd {
+	provider := m.provider
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		return networkCreateDoneMsg{name: name, err: provider.CreateNetwork(ctx, name)}
+	}
+}
+
 func (m Model) handleNetworkCurationKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if m.networkLoading {
 		if msg.String() == "esc" {
@@ -92,6 +101,29 @@ func (m Model) handleNetworkCurationKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	if m.networkRemoving {
+		return m, nil
+	}
+	if m.networkCreating {
+		switch msg.String() {
+		case "esc":
+			m.networkCreating = false
+			m.networkNameDraft = ""
+		case "enter":
+			name := strings.TrimSpace(m.networkNameDraft)
+			if name == "" {
+				m.networkError = "network name is required"
+				return m, nil
+			}
+			return m, m.createNetworkCmd(name)
+		case "backspace":
+			m.networkNameDraft = dropLastRune(m.networkNameDraft)
+		case "ctrl+u":
+			m.networkNameDraft = ""
+		default:
+			if len(msg.Runes) > 0 {
+				m.networkNameDraft += string(msg.Runes)
+			}
+		}
 		return m, nil
 	}
 	if m.networkConfirming {
@@ -120,6 +152,11 @@ func (m Model) handleNetworkCurationKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.networkLoading = true
 		m.networkError = ""
 		return m, m.loadNetworksCmd()
+	case "n":
+		m.networkCreating = true
+		m.networkNameDraft = ""
+		m.networkError = ""
+		m.networkResult = ""
 	case " ", "space":
 		if len(m.networkItems) > 0 {
 			network := m.networkItems[m.networkCursor]
@@ -142,6 +179,22 @@ func (m Model) networkCurationOverlay(renderer tideui.Renderer) *tideui.Overlay 
 	if m.networkLoading {
 		content := renderer.RenderSoftBody(width, "Loading networks…\n\n"+renderer.RenderSoftHints(contentWidth, tideui.SoftHint{Key: "esc", Label: "cancel"}))
 		overlay := renderer.SoftPanelOverlay(tideui.SoftPanel{Prefix: "whatthedock", Title: "network curator · " + m.provider.Host().Name, Content: content, Width: width})
+		return &overlay
+	}
+	if m.networkCreating {
+		lines := []string{renderer.Styles.DetailMeta.Width(contentWidth).Render("Name for the new network (Docker's default bridge driver):")}
+		lines = append(lines, "", renderer.Styles.InputFocused.Width(max(20, contentWidth-4)).Render(m.networkNameDraft))
+		feedback := ""
+		if m.networkError != "" {
+			feedback = "error: " + m.networkError
+		}
+		lines = append(lines, "", ansi.Truncate(feedback, max(1, contentWidth), "…"), "",
+			renderer.RenderSoftHints(contentWidth,
+				tideui.SoftHint{Key: "enter", Label: "create"},
+				tideui.SoftHint{Key: "esc", Label: "cancel"},
+			))
+		content := renderer.RenderSoftBody(width, strings.Join(lines, "\n"))
+		overlay := renderer.SoftPanelOverlay(tideui.SoftPanel{Prefix: "whatthedock", Title: "create network · " + m.provider.Host().Name, Content: content, Width: width})
 		return &overlay
 	}
 	lines := []string{m.networkCommandStrip(renderer, contentWidth)}
@@ -180,7 +233,7 @@ func (m Model) networkCurationOverlay(renderer tideui.Renderer) *tideui.Overlay 
 }
 
 func (m Model) networkCommandStrip(renderer tideui.Renderer, width int) string {
-	text := "space select   d delete   r refresh   esc close"
+	text := "space select   n new   d delete   r refresh   esc close"
 	fg := renderer.Styles.Theme.Fg
 	bg := renderer.Styles.Theme.StatusBar
 	bold := false

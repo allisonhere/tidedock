@@ -1943,6 +1943,10 @@ type inspectorRow struct {
 	// (overlayRestartPolicy) rather than the read-only value viewer
 	// (openInspectorDetail). Set only on the Runtime > Restart field.
 	restartPolicy bool
+	// resourceLimit marks a Limits field whose Enter action is the resource
+	// editor (overlayResourceLimit): "cpu" or "memory", or "" for any other
+	// field.
+	resourceLimit string
 }
 
 // inspectorRows builds the Inspector pane's row list for the selected
@@ -1982,6 +1986,10 @@ func (m Model) inspectorRows() []inspectorRow {
 	// (handleKey's enter case), and the "enter" suffix is the inline hint.
 	rows = append(rows, inspectorRow{kind: inspectorRowField, label: "Restart", display: ctr.RestartPolicy, value: ctr.RestartPolicy, suffix: "enter", restartPolicy: true})
 	addField("Restarts", fmt.Sprintf("%d", ctr.RestartCount), "", restartCountColor(ctr.RestartCount), "")
+
+	addSection("Limits")
+	rows = append(rows, inspectorRow{kind: inspectorRowField, label: "CPU", display: formatNanoCPUs(ctr.NanoCPUs), value: formatNanoCPUs(ctr.NanoCPUs), suffix: "enter", resourceLimit: "cpu"})
+	rows = append(rows, inspectorRow{kind: inspectorRowField, label: "Memory", display: formatMemoryBytes(ctr.MemoryBytes), value: formatMemoryBytes(ctr.MemoryBytes), suffix: "enter", resourceLimit: "memory"})
 
 	addSection("Image")
 	addField("Image", ctr.Image, "c", activePalette.Info, "image")
@@ -2867,6 +2875,8 @@ func (m Model) renderOverlay(renderer tideui.Renderer) *tideui.Overlay {
 		return m.restoreComposeConfirmOverlay(renderer)
 	case overlayRestartPolicy:
 		return m.restartPolicyOverlay(renderer)
+	case overlayResourceLimit:
+		return m.resourceLimitOverlay(renderer)
 	default:
 		return nil
 	}
@@ -3285,6 +3295,33 @@ func (m Model) restartPolicyOverlay(renderer tideui.Renderer) *tideui.Overlay {
 	))
 	content := renderer.RenderSoftBody(width, strings.Join(lines, "\n"))
 	overlay := renderer.SoftPanelOverlay(tideui.SoftPanel{Prefix: "whatthedock", Title: "restart policy", Content: content, Width: width})
+	return &overlay
+}
+
+// resourceLimitOverlay renders overlayResourceLimit — a single-line editor
+// for a CPU or memory limit, showing the current value and the accepted
+// syntax. Mirrors overlayFilter's input rendering.
+func (m Model) resourceLimitOverlay(renderer tideui.Renderer) *tideui.Overlay {
+	width := min(64, max(44, m.width-8))
+	contentWidth := width - 4
+	prompt := "Memory limit (e.g. 512m, 1g, or bytes; 0 = no limit):"
+	if m.resourceLimitKind == "cpu" {
+		prompt = "CPU limit in cores (e.g. 0.5, 1, 2; 0 = no limit):"
+	}
+	lines := []string{
+		renderer.Styles.DetailMeta.Width(contentWidth).Render(prompt),
+		"",
+		renderer.Styles.InputFocused.Width(max(20, contentWidth-4)).Render(m.resourceLimitDraft),
+	}
+	if m.resourceLimitErr != "" {
+		lines = append(lines, "", renderer.Styles.DetailMeta.Foreground(lipgloss.Color(activePalette.Bad)).Width(contentWidth).Render("error: "+m.resourceLimitErr))
+	}
+	lines = append(lines, "", renderer.RenderSoftHints(contentWidth,
+		tideui.SoftHint{Key: "enter", Label: "apply"},
+		tideui.SoftHint{Key: "esc", Label: "cancel"},
+	))
+	content := renderer.RenderSoftBody(width, strings.Join(lines, "\n"))
+	overlay := renderer.SoftPanelOverlay(tideui.SoftPanel{Prefix: "whatthedock", Title: m.resourceLimitKind + " limit", Content: content, Width: width})
 	return &overlay
 }
 

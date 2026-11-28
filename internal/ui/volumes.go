@@ -84,6 +84,15 @@ func (m Model) removeVolumesCmd(refs []string) tea.Cmd {
 	}
 }
 
+func (m Model) createVolumeCmd(name string) tea.Cmd {
+	provider := m.provider
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		return volumeCreateDoneMsg{name: name, err: provider.CreateVolume(ctx, name)}
+	}
+}
+
 func (m Model) handleVolumeCurationKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if m.volumeLoading {
 		if msg.String() == "esc" {
@@ -92,6 +101,29 @@ func (m Model) handleVolumeCurationKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	if m.volumeRemoving {
+		return m, nil
+	}
+	if m.volumeCreating {
+		switch msg.String() {
+		case "esc":
+			m.volumeCreating = false
+			m.volumeNameDraft = ""
+		case "enter":
+			name := strings.TrimSpace(m.volumeNameDraft)
+			if name == "" {
+				m.volumeError = "volume name is required"
+				return m, nil
+			}
+			return m, m.createVolumeCmd(name)
+		case "backspace":
+			m.volumeNameDraft = dropLastRune(m.volumeNameDraft)
+		case "ctrl+u":
+			m.volumeNameDraft = ""
+		default:
+			if len(msg.Runes) > 0 {
+				m.volumeNameDraft += string(msg.Runes)
+			}
+		}
 		return m, nil
 	}
 	if m.volumeConfirming {
@@ -120,6 +152,11 @@ func (m Model) handleVolumeCurationKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.volumeLoading = true
 		m.volumeError = ""
 		return m, m.loadVolumesCmd()
+	case "n":
+		m.volumeCreating = true
+		m.volumeNameDraft = ""
+		m.volumeError = ""
+		m.volumeResult = ""
 	case " ", "space":
 		if len(m.volumeItems) > 0 {
 			volume := m.volumeItems[m.volumeCursor]
@@ -142,6 +179,22 @@ func (m Model) volumeCurationOverlay(renderer tideui.Renderer) *tideui.Overlay {
 	if m.volumeLoading {
 		content := renderer.RenderSoftBody(width, "Loading volumes…\n\n"+renderer.RenderSoftHints(contentWidth, tideui.SoftHint{Key: "esc", Label: "cancel"}))
 		overlay := renderer.SoftPanelOverlay(tideui.SoftPanel{Prefix: "whatthedock", Title: "volume curator · " + m.provider.Host().Name, Content: content, Width: width})
+		return &overlay
+	}
+	if m.volumeCreating {
+		lines := []string{renderer.Styles.DetailMeta.Width(contentWidth).Render("Name for the new volume (Docker's default local driver):")}
+		lines = append(lines, "", renderer.Styles.InputFocused.Width(max(20, contentWidth-4)).Render(m.volumeNameDraft))
+		feedback := ""
+		if m.volumeError != "" {
+			feedback = "error: " + m.volumeError
+		}
+		lines = append(lines, "", ansi.Truncate(feedback, max(1, contentWidth), "…"), "",
+			renderer.RenderSoftHints(contentWidth,
+				tideui.SoftHint{Key: "enter", Label: "create"},
+				tideui.SoftHint{Key: "esc", Label: "cancel"},
+			))
+		content := renderer.RenderSoftBody(width, strings.Join(lines, "\n"))
+		overlay := renderer.SoftPanelOverlay(tideui.SoftPanel{Prefix: "whatthedock", Title: "create volume · " + m.provider.Host().Name, Content: content, Width: width})
 		return &overlay
 	}
 	lines := []string{m.volumeCommandStrip(renderer, contentWidth)}
@@ -180,7 +233,7 @@ func (m Model) volumeCurationOverlay(renderer tideui.Renderer) *tideui.Overlay {
 }
 
 func (m Model) volumeCommandStrip(renderer tideui.Renderer, width int) string {
-	text := "space select   d delete   r refresh   esc close"
+	text := "space select   n new   d delete   r refresh   esc close"
 	fg := renderer.Styles.Theme.Fg
 	bg := renderer.Styles.Theme.StatusBar
 	bold := false

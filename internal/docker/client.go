@@ -547,6 +547,20 @@ func (p *LocalProvider) UpdateRestartPolicy(ctx context.Context, id domain.Resou
 	return err
 }
 
+// UpdateContainerResources applies CPU/memory limits to a running container
+// via ContainerUpdate — no recreate needed. Mirrors the create path's
+// resource handling (CreateContainer sets the same two fields), so a value
+// of 0 means "no limit", matching `docker update --memory 0 --cpus 0`.
+func (p *LocalProvider) UpdateContainerResources(ctx context.Context, id domain.ResourceID, memoryBytes, nanoCPUs int64) error {
+	_, err := p.cli.ContainerUpdate(ctx, id.ID, container.UpdateConfig{
+		Resources: container.Resources{
+			Memory:   memoryBytes,
+			NanoCPUs: nanoCPUs,
+		},
+	})
+	return err
+}
+
 // PullImage decodes the pull's streamed JSON messages itself (rather than
 // delegating to jsonmessage.DisplayJSONMessagesStream, which formats them
 // for a human-readable io.Writer) so onProgress can drive a real status-bar
@@ -691,6 +705,12 @@ func (p *LocalProvider) Volumes(ctx context.Context) ([]domain.Volume, error) {
 	}
 	sort.Slice(volumes, func(i, j int) bool { return volumes[i].Name < volumes[j].Name })
 	return volumes, nil
+}
+
+// CreateVolume creates a named volume with the default local driver.
+func (p *LocalProvider) CreateVolume(ctx context.Context, name string) error {
+	_, err := p.cli.VolumeCreate(ctx, volumetypes.CreateOptions{Name: name})
+	return err
 }
 
 // RemoveVolume deliberately leaves force false, matching RemoveImage's

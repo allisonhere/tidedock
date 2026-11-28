@@ -224,6 +224,7 @@ Catalog keys:
 | `j` / `k` | Move selection |
 | `f` | Filter entries |
 | `A` | Add a draft from a URL or path |
+| `G` | Clone a Git repository and add one of its Compose files as a draft |
 | `B` | Browse for a Compose file and add it as a draft |
 | `N` | Start a blank draft |
 | `Enter` / `l` | Preview an entry |
@@ -272,6 +273,20 @@ plain Docker container, prefilled with that image and a name suggested from it
 (for example `forgejo` from `codeberg.org/forgejo/forgejo`). An image with no
 tag can't be run this way. The curator's other keys (`Space`, `d`) only select
 and delete, so `Esc` closes it without changing anything.
+
+`p` pulls an image. Type a bare repository (`nginx`, `linuxserver/radarr`) to
+list its tags from the registry and pick one, or `repo:tag` to pull directly.
+Tag listing works for Docker Hub and registries that allow anonymous access.
+
+In **Curate Docker networks** and **Curate Docker volumes**, `n` creates one by
+name (default bridge network / local-driver volume).
+
+## Limits And Restart Policy
+
+In the Inspector, `Enter` on **Restart** opens a picker for the restart policy
+(`no`, `always`, `unless-stopped`, `on-failure`). `Enter` on **CPU** or **Memory**
+under Limits edits the limit of a running container in place: cores for CPU
+(`0.5`, `2`), `512m`/`1g`/bytes for memory, `0` for no limit. No recreate needed.
 
 ## Shut Down / Reboot Host
 

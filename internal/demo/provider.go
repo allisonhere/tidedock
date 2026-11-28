@@ -353,6 +353,19 @@ func (p *Provider) UpdateRestartPolicy(_ context.Context, id domain.ResourceID, 
 	return nil
 }
 
+func (p *Provider) UpdateContainerResources(_ context.Context, id domain.ResourceID, memoryBytes, nanoCPUs int64) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	ctr, ok := p.containers[id.ID]
+	if !ok {
+		return fmt.Errorf("demo container %s no longer exists", id.ID)
+	}
+	ctr.MemoryBytes = memoryBytes
+	ctr.NanoCPUs = nanoCPUs
+	p.containers[id.ID] = ctr
+	return nil
+}
+
 func (p *Provider) RemoveContainer(_ context.Context, id domain.ResourceID, _ bool) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -454,6 +467,22 @@ func (p *Provider) Volumes(_ context.Context) ([]domain.Volume, error) {
 	out := make([]domain.Volume, len(p.volumes))
 	copy(out, p.volumes)
 	return out, nil
+}
+
+func (p *Provider) CreateVolume(_ context.Context, name string) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, vol := range p.volumes {
+		if vol.Name == name {
+			return fmt.Errorf("volume with name %s already exists", name)
+		}
+	}
+	p.volumes = append(p.volumes, domain.Volume{
+		Name:       name,
+		Driver:     "local",
+		Mountpoint: "/var/lib/docker/volumes/" + name + "/_data",
+	})
+	return nil
 }
 
 func (p *Provider) RemoveVolume(_ context.Context, name string) error {

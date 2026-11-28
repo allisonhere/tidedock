@@ -30,6 +30,10 @@ type Provider interface {
 	// "on-failure"); maxRetries caps the retry count for "on-failure"
 	// (0 = unlimited) and is ignored for every other policy.
 	UpdateRestartPolicy(ctx context.Context, id domain.ResourceID, policy string, maxRetries int) error
+	// UpdateContainerResources sets a running container's CPU/memory limits
+	// in place. memoryBytes is the hard memory limit in bytes (0 = no limit);
+	// nanoCPUs is the CPU quota in billionths of a core (0 = no limit).
+	UpdateContainerResources(ctx context.Context, id domain.ResourceID, memoryBytes, nanoCPUs int64) error
 	PullImage(ctx context.Context, image string, onProgress func(PullProgress)) error
 	Images(context.Context) ([]domain.Image, error)
 	RemoveImage(context.Context, string) error
@@ -42,6 +46,9 @@ type Provider interface {
 	CreateNetwork(ctx context.Context, name string) error
 	RemoveNetwork(context.Context, string) error
 	Volumes(context.Context) ([]domain.Volume, error)
+	// CreateVolume creates a named volume with Docker's default local
+	// driver — the same shape `docker volume create <name>` produces.
+	CreateVolume(ctx context.Context, name string) error
 	RemoveVolume(context.Context, string) error
 	Close() error
 }

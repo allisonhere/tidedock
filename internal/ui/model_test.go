@@ -38,6 +38,8 @@ type fakeProvider struct {
 	restarts         int
 	restartPolicies  []string
 	restartRetries   []int
+	resourceMemories []int64
+	resourceCPUs     []int64
 	pauses           []bool
 	kills            int
 	creates          []app.ContainerCreateSpec
@@ -63,6 +65,8 @@ type fakeProvider struct {
 	volumes          []domain.Volume
 	volumeRemoveErr  error
 	removedVolumes   []string
+	volumeCreateErr  error
+	createdVolumes   []string
 }
 
 func (f *fakeProvider) Host() domain.Host          { return f.host }
@@ -109,6 +113,16 @@ func (f *fakeProvider) UpdateRestartPolicy(_ context.Context, id domain.Resource
 	if ctr, ok := f.containers[id.ID]; ok {
 		ctr.RestartPolicy = policy
 		ctr.RestartMaxRetries = maxRetries
+		f.containers[id.ID] = ctr
+	}
+	return nil
+}
+func (f *fakeProvider) UpdateContainerResources(_ context.Context, id domain.ResourceID, memoryBytes, nanoCPUs int64) error {
+	f.resourceMemories = append(f.resourceMemories, memoryBytes)
+	f.resourceCPUs = append(f.resourceCPUs, nanoCPUs)
+	if ctr, ok := f.containers[id.ID]; ok {
+		ctr.MemoryBytes = memoryBytes
+		ctr.NanoCPUs = nanoCPUs
 		f.containers[id.ID] = ctr
 	}
 	return nil
@@ -222,6 +236,14 @@ func (f *fakeProvider) CreateNetwork(_ context.Context, name string) error {
 	return nil
 }
 func (f *fakeProvider) Volumes(context.Context) ([]domain.Volume, error) { return f.volumes, nil }
+func (f *fakeProvider) CreateVolume(_ context.Context, name string) error {
+	f.createdVolumes = append(f.createdVolumes, name)
+	if f.volumeCreateErr != nil {
+		return f.volumeCreateErr
+	}
+	f.volumes = append(f.volumes, domain.Volume{Name: name, Driver: "local", Mountpoint: "/var/lib/docker/volumes/" + name + "/_data"})
+	return nil
+}
 func (f *fakeProvider) RemoveVolume(_ context.Context, name string) error {
 	f.removedVolumes = append(f.removedVolumes, name)
 	return f.volumeRemoveErr
@@ -654,6 +676,75 @@ func TestEnterOnRestartFieldOpensPolicyPickerAndApplies(t *testing.T) {
 	runCmd(t, cmd)
 	if len(provider.restartPolicies) != 1 || provider.restartPolicies[0] != "no" {
 		t.Fatalf("restartPolicies = %v, want [no]", provider.restartPolicies)
+	}
+}
+
+func TestParseMemoryBytes(t *testing.T) {
+	cases := []struct {
+		in   string
+		want int64
+		ok   bool
+	}{
+		{"512m", 512 * 1024 * 1024, true},
+		{"1g", 1024 * 1024 * 1024, true},
+		{"1024", 1024, true},
+		{"0", 0, true},
+		{"1.5g", int64(1.5 * 1024 * 1024 * 1024), true},
+		{"", 0, false},
+		{"abc", 0, false},
+		{"-1g", 0, false},
+	}
+	for _, c := range cases {
+		got, err := parseMemoryBytes(c.in)
+		if c.ok != (err == nil) {
+			t.Fatalf("parseMemoryBytes(%q) err = %v, ok = %v, want ok = %v", c.in, err, err == nil, c.ok)
+		}
+		if c.ok && got != c.want {
+			t.Fatalf("parseMemoryBytes(%q) = %d, want %d", c.in, got, c.want)
+		}
+	}
+}
+
+func TestParseNanoCPUs(t *testing.T) {
+	cases := []struct {
+		in   string
+		want int64
+		ok   bool
+	}{
+		{"1.5", 1500000000, true},
+		{"1", 1000000000, true},
+		{"0", 0, true},
+		{"0.5", 500000000, true},
+		{"", 0, false},
+		{"abc", 0, false},
+		{"-1", 0, false},
+	}
+	for _, c := range cases {
+		got, err := parseNanoCPUs(c.in)
+		if c.ok != (err == nil) {
+			t.Fatalf("parseNanoCPUs(%q) err = %v, ok = %v, want ok = %v", c.in, err, err == nil, c.ok)
+		}
+		if c.ok && got != c.want {
+			t.Fatalf("parseNanoCPUs(%q) = %d, want %d", c.in, got, c.want)
+		}
+	}
+}
+
+func TestFormatMemoryAndCPU(t *testing.T) {
+	if got := formatMemoryBytes(0); got != "unlimited" {
+		t.Fatalf("formatMemoryBytes(0) = %q, want unlimited", got)
+	}
+	if got := formatMemoryBytes(512 * 1024 * 1024); got != "512 MiB" {
+		t.Fatalf("formatMemoryBytes(512MiB) = %q, want 512 MiB", got)
+	}
+	if got := formatMemoryBytes(int64(1.5 * 1024 * 1024 * 1024)); got != "1.5 GiB" {
+		t.Fatalf("formatMemoryBytes(1.5GiB) = %q, want 1.5 GiB", got)
+	}
+	if got := formatNanoCPUs(0); got != "unlimited" {
+		t.Fatalf("formatNanoCPUs(0) = %q, want unlimited", got)
+	}
+	if got := formatNanoCPUs(1500000000); got != "1.5 cores" {
+		t.Fatalf("formatNanoCPUs(1.5) = %q, want 1.5 cores", got)
 	}
 }
 

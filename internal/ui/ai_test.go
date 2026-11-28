@@ -239,6 +239,9 @@ func (noopProvider) RemoveContainer(context.Context, domain.ResourceID, bool) er
 func (noopProvider) UpdateRestartPolicy(context.Context, domain.ResourceID, string, int) error {
 	panic("not implemented")
 }
+func (noopProvider) UpdateContainerResources(context.Context, domain.ResourceID, int64, int64) error {
+	panic("not implemented")
+}
 func (noopProvider) PullImage(context.Context, string, func(app.PullProgress)) error {
 	panic("not implemented")
 }
@@ -252,6 +255,7 @@ func (noopProvider) CreateNetwork(context.Context, string) error { panic("not im
 func (noopProvider) Volumes(context.Context) ([]domain.Volume, error) {
 	panic("not implemented")
 }
+func (noopProvider) CreateVolume(context.Context, string) error { panic("not implemented") }
 func (noopProvider) RemoveVolume(context.Context, string) error { panic("not implemented") }
 func (noopProvider) Close() error                               { panic("not implemented") }
 

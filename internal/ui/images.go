@@ -12,8 +12,48 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/allisonhere/whatthedock/internal/app"
 	"github.com/allisonhere/whatthedock/internal/domain"
+	"github.com/allisonhere/whatthedock/internal/registry"
 )
+
+// imagePullStage tracks the image curator's pull sub-flow: type a reference,
+// optionally browse its tags, then pull.
+type imagePullStage int
+
+const (
+	imagePullNone imagePullStage = iota
+	imagePullPrompt
+	imagePullTags
+	imagePullPulling
+)
+
+// imageRefHasTag reports whether ref already names a concrete image
+// (repository:tag or repository@digest) rather than a bare repository.
+func imageRefHasTag(ref string) bool {
+	if i := strings.LastIndex(ref, "/"); i >= 0 {
+		ref = ref[i+1:]
+	}
+	return strings.Contains(ref, ":") || strings.Contains(ref, "@")
+}
+
+func (m Model) listImageTagsCmd(ref string) tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		tags, err := (registry.Client{}).ListTags(ctx, ref)
+		return imageTagsMsg{ref: ref, tags: tags, err: err}
+	}
+}
+
+func (m Model) pullImageCmd(ref string) tea.Cmd {
+	provider := m.provider
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		defer cancel()
+		return imagePullDoneMsg{ref: ref, err: provider.PullImage(ctx, ref, func(app.PullProgress) {})}
+	}
+}
 
 func (m Model) openImageCuration() (tea.Model, tea.Cmd) {
 	m.overlay = overlayImageCuration
@@ -24,6 +64,13 @@ func (m Model) openImageCuration() (tea.Model, tea.Cmd) {
 	m.imageRemoving = false
 	m.imageError = ""
 	m.imageResult = ""
+	m.imagePullStage = imagePullNone
+	m.imagePullDraft = ""
+	m.imagePullRef = ""
+	m.imagePullTarget = ""
+	m.imagePullTags = nil
+	m.imagePullCursor = 0
+	m.imagePullErr = ""
 	return m, m.loadImagesCmd()
 }
 
@@ -104,6 +151,65 @@ func (m Model) handleImageCurationKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if m.imageRemoving {
 		return m, nil
 	}
+	if m.imagePullStage != imagePullNone {
+		switch m.imagePullStage {
+		case imagePullPrompt:
+			switch msg.String() {
+			case "esc":
+				m.imagePullStage = imagePullNone
+				m.imagePullDraft = ""
+				m.imagePullErr = ""
+			case "enter":
+				ref := strings.TrimSpace(m.imagePullDraft)
+				if ref == "" {
+					m.imagePullErr = "image reference is required"
+					return m, nil
+				}
+				if imageRefHasTag(ref) {
+					m.imagePullStage = imagePullPulling
+					m.imagePullTarget = ref
+					m.imagePullErr = ""
+					return m, m.pullImageCmd(ref)
+				}
+				m.imagePullRef = ref
+				m.imagePullStage = imagePullTags
+				m.imagePullErr = ""
+				m.imagePullTags = nil
+				m.imagePullCursor = 0
+				return m, m.listImageTagsCmd(ref)
+			case "backspace":
+				m.imagePullDraft = dropLastRune(m.imagePullDraft)
+			case "ctrl+u":
+				m.imagePullDraft = ""
+			default:
+				if len(msg.Runes) > 0 {
+					m.imagePullDraft += string(msg.Runes)
+				}
+			}
+		case imagePullTags:
+			switch msg.String() {
+			case "esc":
+				m.imagePullStage = imagePullPrompt
+				m.imagePullErr = ""
+			case "j", "down":
+				m.imagePullCursor = clamp(m.imagePullCursor+1, 0, max(0, len(m.imagePullTags)-1))
+			case "k", "up":
+				m.imagePullCursor = clamp(m.imagePullCursor-1, 0, max(0, len(m.imagePullTags)-1))
+			case "enter":
+				if len(m.imagePullTags) == 0 {
+					return m, nil
+				}
+				target := m.imagePullRef + ":" + m.imagePullTags[m.imagePullCursor]
+				m.imagePullStage = imagePullPulling
+				m.imagePullTarget = target
+				m.imagePullErr = ""
+				return m, m.pullImageCmd(target)
+			}
+		case imagePullPulling:
+			// Block input while the pull is in flight.
+		}
+		return m, nil
+	}
 	if m.imageConfirming {
 		switch msg.String() {
 		case "esc", "n":
@@ -130,6 +236,14 @@ func (m Model) handleImageCurationKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.imageLoading = true
 		m.imageError = ""
 		return m, m.loadImagesCmd()
+	case "p":
+		m.imagePullStage = imagePullPrompt
+		m.imagePullDraft = ""
+		m.imagePullRef = ""
+		m.imagePullTarget = ""
+		m.imagePullTags = nil
+		m.imagePullCursor = 0
+		m.imagePullErr = ""
 	case " ", "space":
 		if len(m.imageItems) > 0 {
 			image := m.imageItems[m.imageCursor]
@@ -170,6 +284,50 @@ func (m Model) imageCurationOverlay(renderer tideui.Renderer) *tideui.Overlay {
 		overlay := renderer.SoftPanelOverlay(tideui.SoftPanel{Prefix: "whatthedock", Title: "image curator · " + m.provider.Host().Name, Content: content, Width: width})
 		return &overlay
 	}
+	if m.imagePullStage == imagePullPrompt {
+		lines := []string{renderer.Styles.DetailMeta.Width(contentWidth).Render("Pull an image — a bare repository (e.g. nginx) lists its tags, or give repository:tag:")}
+		lines = append(lines, "", renderer.Styles.InputFocused.Width(max(20, contentWidth-4)).Render(m.imagePullDraft))
+		feedback := ""
+		if m.imagePullErr != "" {
+			feedback = "error: " + m.imagePullErr
+		}
+		lines = append(lines, "", ansi.Truncate(feedback, max(1, contentWidth), "…"), "",
+			renderer.RenderSoftHints(contentWidth,
+				tideui.SoftHint{Key: "enter", Label: "pull"},
+				tideui.SoftHint{Key: "esc", Label: "cancel"},
+			))
+		content := renderer.RenderSoftBody(width, strings.Join(lines, "\n"))
+		overlay := renderer.SoftPanelOverlay(tideui.SoftPanel{Prefix: "whatthedock", Title: "pull image · " + m.provider.Host().Name, Content: content, Width: width})
+		return &overlay
+	}
+	if m.imagePullStage == imagePullTags {
+		lines := []string{renderer.Styles.DetailMeta.Width(contentWidth).Render("Tags for " + m.imagePullRef + ":")}
+		if len(m.imagePullTags) == 0 {
+			lines = append(lines, "", "No tags found.")
+		} else {
+			lines = append(lines, "")
+			start, end := visibleRange(len(m.imagePullTags), m.imagePullCursor, max(1, m.height-10))
+			for i := start; i < end; i++ {
+				lines = append(lines, renderer.RenderSoftRow(tideui.SoftRow{
+					Text:     m.imagePullTags[i],
+					Selected: i == m.imagePullCursor,
+				}, contentWidth))
+			}
+		}
+		lines = append(lines, "", renderer.RenderSoftHints(contentWidth,
+			tideui.SoftHint{Key: "enter", Label: "pull tag"},
+			tideui.SoftHint{Key: "↑/↓", Label: "choose"},
+			tideui.SoftHint{Key: "esc", Label: "back"},
+		))
+		content := renderer.RenderSoftBody(width, strings.Join(lines, "\n"))
+		overlay := renderer.SoftPanelOverlay(tideui.SoftPanel{Prefix: "whatthedock", Title: "pull image · " + m.provider.Host().Name, Content: content, Width: width})
+		return &overlay
+	}
+	if m.imagePullStage == imagePullPulling {
+		content := renderer.RenderSoftBody(width, "Pulling "+m.imagePullTarget+"…\n\nThis can take a while for large images.")
+		overlay := renderer.SoftPanelOverlay(tideui.SoftPanel{Prefix: "whatthedock", Title: "pulling image · " + m.provider.Host().Name, Content: content, Width: width})
+		return &overlay
+	}
 	lines := []string{m.imageCommandStrip(renderer, contentWidth)}
 	if len(m.imageItems) == 0 {
 		lines = append(lines, "", "No images found on this Docker host.")
@@ -206,7 +364,7 @@ func (m Model) imageCurationOverlay(renderer tideui.Renderer) *tideui.Overlay {
 }
 
 func (m Model) imageCommandStrip(renderer tideui.Renderer, width int) string {
-	text := "enter run   space select   d delete   r refresh   esc close"
+	text := "enter run   p pull   space select   d delete   r refresh   esc close"
 	fg := renderer.Styles.Theme.Fg
 	bg := renderer.Styles.Theme.StatusBar
 	bold := false

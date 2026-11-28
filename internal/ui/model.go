@@ -86,6 +86,7 @@ const (
 	overlayHostPowerProgress
 	overlayRestoreComposeConfirm
 	overlayRestartPolicy
+	overlayResourceLimit
 )
 
 type createCatalogMode int
@@ -116,6 +117,8 @@ const (
 	composeCuratorConflict
 	composeCuratorEditFile
 	composeCuratorDelete
+	composeCuratorGit
+	composeCuratorGitPick
 )
 
 type composeStatusFilter int
@@ -574,6 +577,13 @@ type Model struct {
 	// same way, reset when the overlay opens.
 	restartPolicyCursor int
 
+	// resourceLimitKind is "" when overlayResourceLimit is closed, else "cpu"
+	// or "memory" — which Inspector Limits field is being edited. resourceLimitDraft
+	// is the raw text being typed, parsed only on apply (see applyResourceLimit).
+	resourceLimitKind  string
+	resourceLimitDraft string
+	resourceLimitErr   string
+
 	createDraft createDraft
 	// createField: every site that changes this to a new field (not just
 	// re-reading it) must call syncCreateFieldEditor right after — nothing
@@ -684,12 +694,23 @@ type Model struct {
 	imageError      string
 	imageResult     string
 
+	// Image pull (registry browser) sub-state — see handleImageCurationKey.
+	imagePullStage  imagePullStage
+	imagePullDraft  string
+	imagePullRef    string // repository name being browsed (no tag)
+	imagePullTarget string // full ref currently being pulled (for display)
+	imagePullTags   []string
+	imagePullCursor int
+	imagePullErr    string
+
 	networkItems      []domain.Network
 	networkCursor     int
 	networkSelected   map[string]bool
 	networkLoading    bool
 	networkConfirming bool
 	networkRemoving   bool
+	networkCreating   bool
+	networkNameDraft  string
 	networkError      string
 	networkResult     string
 
@@ -699,18 +720,23 @@ type Model struct {
 	volumeLoading    bool
 	volumeConfirming bool
 	volumeRemoving   bool
+	volumeCreating   bool
+	volumeNameDraft  string
 	volumeError      string
 	volumeResult     string
 
-	composeCuratorTab         composeCuratorTab
-	composeCuratorMode        composeCuratorMode
-	composeRunning            []composeStackEntry
-	composeCatalogEntries     []catalog.Entry
-	composeCuratorCursor      int
-	composeCuratorFilter      string
-	composeCuratorMessage     string
-	composeCuratorErr         string
-	composeCuratorEdit        string
+	composeCuratorTab     composeCuratorTab
+	composeCuratorMode    composeCuratorMode
+	composeRunning        []composeStackEntry
+	composeCatalogEntries []catalog.Entry
+	composeCuratorCursor  int
+	composeCuratorFilter  string
+	composeCuratorMessage string
+	composeCuratorErr     string
+	composeCuratorEdit    string
+	composeGitDir             string
+	composeGitFiles           []string
+	composeGitCursor          int
 	composeCuratorEditCursor  int
 	composeCuratorEditor      editorArea
 	composeCuratorEditEntryID string
@@ -1080,6 +1106,27 @@ type volumeListMsg struct {
 type volumeRemoveDoneMsg struct {
 	removed  []string
 	failures []string
+}
+
+type networkCreateDoneMsg struct {
+	name string
+	err  error
+}
+
+type volumeCreateDoneMsg struct {
+	name string
+	err  error
+}
+
+type imageTagsMsg struct {
+	ref  string
+	tags []string
+	err  error
+}
+
+type imagePullDoneMsg struct {
+	ref string
+	err error
 }
 
 func NewModel(provider app.Provider) Model {
@@ -1828,6 +1875,29 @@ func (m Model) updateStep(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.imageError = ""
 		}
 		return m, m.refreshCmd()
+	case imageTagsMsg:
+		if m.imagePullStage != imagePullTags || m.imagePullRef != msg.ref {
+			return m, nil
+		}
+		if msg.err != nil {
+			m.imagePullErr = friendlyDockerError(msg.err)
+			m.imagePullStage = imagePullPrompt
+			return m, nil
+		}
+		m.imagePullTags = msg.tags
+		m.imagePullCursor = clamp(m.imagePullCursor, 0, max(0, len(m.imagePullTags)-1))
+		return m, nil
+	case imagePullDoneMsg:
+		m.imagePullStage = imagePullNone
+		if msg.err != nil {
+			m.imageError = "pull " + msg.ref + ": " + friendlyDockerError(msg.err)
+			m.imageResult = ""
+			return m, nil
+		}
+		m.imageError = ""
+		m.imageResult = "pulled " + msg.ref
+		m.imagePullDraft = ""
+		return m, m.loadImagesCmd()
 	case networkListMsg:
 		m.networkLoading = false
 		m.networkError = ""
@@ -1898,12 +1968,36 @@ func (m Model) updateStep(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.volumeError = ""
 		}
 		return m, m.refreshCmd()
+	case networkCreateDoneMsg:
+		m.networkCreating = false
+		if msg.err != nil {
+			m.networkError = friendlyDockerError(msg.err)
+			m.networkResult = ""
+			return m, nil
+		}
+		m.networkNameDraft = ""
+		m.networkError = ""
+		m.networkResult = "created network " + msg.name
+		return m, m.loadNetworksCmd()
+	case volumeCreateDoneMsg:
+		m.volumeCreating = false
+		if msg.err != nil {
+			m.volumeError = friendlyDockerError(msg.err)
+			m.volumeResult = ""
+			return m, nil
+		}
+		m.volumeNameDraft = ""
+		m.volumeError = ""
+		m.volumeResult = "created volume " + msg.name
+		return m, m.loadVolumesCmd()
 	case composeLibraryOpenMsg:
 		return m.handleComposeLibraryOpenMsg(msg)
 	case composeCatalogImportMsg:
 		return m.handleComposeCatalogImportMsg(msg)
 	case composeCatalogBrowseMsg:
 		return m.handleComposeCatalogBrowseMsg(msg)
+	case composeGitCloneMsg:
+		return m.handleComposeGitCloneMsg(msg)
 	case ripple.SubmitMsg:
 		if m.overlay == overlayComposeCuration && m.composeCuratorMode == composeCuratorEditFile {
 			m.saveComposeCatalogEditor()
@@ -2255,8 +2349,13 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m.selectProblem(m.problemCursor)
 		}
 		if m.focus == paneInspector {
-			if row, ok := m.currentInspectorFieldRow(); ok && row.restartPolicy {
-				return m.openRestartPolicy()
+			if row, ok := m.currentInspectorFieldRow(); ok {
+				if row.restartPolicy {
+					return m.openRestartPolicy()
+				}
+				if row.resourceLimit != "" {
+					return m.openResourceLimit(row.resourceLimit)
+				}
 			}
 			return m.openInspectorDetail()
 		}
@@ -2645,6 +2744,8 @@ func (m Model) handleOverlayKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.handleRestoreComposeConfirmKey(msg)
 	case overlayRestartPolicy:
 		return m.handleRestartPolicyKey(msg)
+	case overlayResourceLimit:
+		return m.handleResourceLimitKey(msg)
 	}
 	return m, nil
 }
@@ -2970,6 +3071,182 @@ func (m Model) applyRestartPolicy() (tea.Model, tea.Cmd) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		return actionDoneMsg{label: label, err: provider.UpdateRestartPolicy(ctx, id, policy, maxRetries)}
+	}
+}
+
+// parseMemoryBytes parses Docker's `--memory` syntax: a bare byte count or a
+// number with a binary suffix (b/k/m/g/t, case-insensitive). 0 is a valid
+// "no limit". Returns the count in bytes.
+func parseMemoryBytes(s string) (int64, error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return 0, errors.New("memory limit is required")
+	}
+	mult := int64(1)
+	switch s[len(s)-1] {
+	case 'b', 'B':
+		s = s[:len(s)-1]
+	case 'k', 'K':
+		mult = 1024
+		s = s[:len(s)-1]
+	case 'm', 'M':
+		mult = 1024 * 1024
+		s = s[:len(s)-1]
+	case 'g', 'G':
+		mult = 1024 * 1024 * 1024
+		s = s[:len(s)-1]
+	case 't', 'T':
+		mult = 1024 * 1024 * 1024 * 1024
+		s = s[:len(s)-1]
+	}
+	s = strings.TrimSpace(s)
+	f, err := strconv.ParseFloat(s, 64)
+	if err != nil || f < 0 {
+		return 0, fmt.Errorf("invalid memory %q: use bytes or a number with a b/k/m/g/t suffix", s)
+	}
+	return int64(f * float64(mult)), nil
+}
+
+// parseNanoCPUs parses a CPU limit expressed in cores ("0.5", "1", "2") into
+// billionths of a core (NanoCPUs), matching Docker's `--cpus` unit. 0 means
+// no limit.
+func parseNanoCPUs(s string) (int64, error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return 0, errors.New("cpu limit is required")
+	}
+	f, err := strconv.ParseFloat(s, 64)
+	if err != nil || f < 0 {
+		return 0, fmt.Errorf("invalid cpu %q: use cores like 0.5, 1, 2 (0 = no limit)", s)
+	}
+	return int64(f * 1e9), nil
+}
+
+// formatMemoryBytes renders a byte count human-readably for the Inspector:
+// "unlimited" at 0, otherwise the largest whole binary unit ("512 MiB",
+// "1.5 GiB") — no decimal when the value divides evenly.
+func formatMemoryBytes(n int64) string {
+	if n <= 0 {
+		return "unlimited"
+	}
+	const unit = int64(1024)
+	div := int64(1)
+	suffix := "B"
+	for _, u := range []string{"KiB", "MiB", "GiB", "TiB"} {
+		if n < div*unit {
+			break
+		}
+		div *= unit
+		suffix = u
+	}
+	if n%div == 0 {
+		return fmt.Sprintf("%d %s", n/div, suffix)
+	}
+	return fmt.Sprintf("%.1f %s", float64(n)/float64(div), suffix)
+}
+
+// formatNanoCPUs renders NanoCPUs as a decimal core count ("1.5 cores"), or
+// "unlimited" at 0.
+func formatNanoCPUs(n int64) string {
+	if n <= 0 {
+		return "unlimited"
+	}
+	return strings.TrimRight(strings.TrimRight(fmt.Sprintf("%.2f", float64(n)/1e9), "0"), ".") + " cores"
+}
+
+// resourceLimitDraft seeds the resource editor's draft from a current value in
+// the form parse accepts back: CPU as a decimal core count, memory as a raw
+// byte count.
+func resourceLimitDraft(kind string, n int64) string {
+	if kind == "cpu" {
+		return strconv.FormatFloat(float64(n)/1e9, 'f', -1, 64)
+	}
+	return strconv.FormatInt(n, 10)
+}
+
+// openResourceLimit opens the resource editor for an Inspector Limits field
+// ("cpu" or "memory"), preseeded with the container's current value.
+func (m Model) openResourceLimit(kind string) (tea.Model, tea.Cmd) {
+	selected := m.selectedContainer()
+	if selected == nil || (kind != "cpu" && kind != "memory") {
+		return m, nil
+	}
+	m.resourceLimitKind = kind
+	m.resourceLimitErr = ""
+	if kind == "cpu" {
+		m.resourceLimitDraft = resourceLimitDraft(kind, selected.NanoCPUs)
+	} else {
+		m.resourceLimitDraft = resourceLimitDraft(kind, selected.MemoryBytes)
+	}
+	m.overlay = overlayResourceLimit
+	return m, nil
+}
+
+// handleResourceLimitKey drives overlayResourceLimit: a single-line text input
+// parsed on apply (enter); esc/q cancels.
+func (m Model) handleResourceLimitKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "esc", "q":
+		m.overlay = overlayNone
+		m.resourceLimitKind = ""
+		m.resourceLimitDraft = ""
+		m.resourceLimitErr = ""
+	case "enter":
+		return m.applyResourceLimit()
+	case "backspace":
+		m.resourceLimitDraft = dropLastRune(m.resourceLimitDraft)
+	case "ctrl+u":
+		m.resourceLimitDraft = ""
+	default:
+		if len(msg.Runes) > 0 {
+			m.resourceLimitDraft += string(msg.Runes)
+		}
+	}
+	return m, nil
+}
+
+// applyResourceLimit parses the draft and writes the CPU/memory limit to the
+// container. A parse error keeps the overlay open and surfaces the message
+// inside it (resourceLimitErr); success closes it and reuses actionDoneMsg's
+// status/refresh path.
+func (m Model) applyResourceLimit() (tea.Model, tea.Cmd) {
+	selected := m.selectedContainer()
+	if selected == nil {
+		m.overlay = overlayNone
+		m.resourceLimitKind = ""
+		return m, nil
+	}
+	kind := m.resourceLimitKind
+	memoryBytes, nanoCPUs := selected.MemoryBytes, selected.NanoCPUs
+	label := ""
+	var err error
+	switch kind {
+	case "cpu":
+		nanoCPUs, err = parseNanoCPUs(m.resourceLimitDraft)
+		label = "cpu limit " + formatNanoCPUs(nanoCPUs)
+	case "memory":
+		memoryBytes, err = parseMemoryBytes(m.resourceLimitDraft)
+		label = "memory limit " + formatMemoryBytes(memoryBytes)
+	default:
+		m.overlay = overlayNone
+		m.resourceLimitKind = ""
+		return m, nil
+	}
+	if err != nil {
+		m.resourceLimitErr = err.Error()
+		return m, nil
+	}
+	provider, id := m.provider, selected.ID
+	m.overlay = overlayNone
+	m.resourceLimitKind = ""
+	m.resourceLimitDraft = ""
+	m.resourceLimitErr = ""
+	m.busy = true
+	m.status, m.statusErr = "setting "+label+"…", false
+	return m, func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		return actionDoneMsg{label: label, err: provider.UpdateContainerResources(ctx, id, memoryBytes, nanoCPUs)}
 	}
 }
 
